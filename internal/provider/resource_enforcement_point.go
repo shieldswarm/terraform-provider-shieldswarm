@@ -62,7 +62,7 @@ func (r *enforcementPointResource) Schema(ctx context.Context, _ resource.Schema
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"nickname": schema.StringAttribute{
-				Optional: true, Description: "Name shown in ShieldSwarm instead of the provider's name. Updates in place.",
+				Optional: true, Description: "Name shown in ShieldSwarm instead of the provider's name. Updates in place. If setting it fails after activation, Terraform warns and keeps the point active. Run apply again with refresh enabled to retry.",
 				Validators: []validator.String{stringvalidator.LengthBetween(1, 256)},
 			},
 			"connector":       schema.StringAttribute{Computed: true, MarkdownDescription: "`cloudflare-waf` or `aws-waf`.", PlanModifiers: keep},
@@ -148,18 +148,23 @@ func (r *enforcementPointResource) Create(ctx context.Context, req resource.Crea
 		addAPIError(&resp.Diagnostics, "Enforcement point did not become active", err)
 		return
 	}
+	// Activation has already committed. A create error now would taint the
+	// live installation. Use the active snapshot and keep Terraform's planned
+	// nickname until refresh can reconcile an unconfirmed write in place.
+	plan.DisplayName = types.StringValue(inst.DisplayName)
+	plan.Status = types.StringValue(inst.Status.String())
+	plan.Health = types.StringValue(inst.Health)
 	if !plan.Nickname.IsNull() {
-		// The point is already enforcing. A failed create would taint it and
-		// the next apply would remove its rules, so retry transient failures.
-		_, err := retry(ctx, func() (*api.EnforcementPoint, error) {
-			return r.client.api.SetEnforcementPointNickname(ctx, api.SetNicknameParams{Name: name, Nickname: plan.Nickname.ValueString()})
+		nicknameCtx, cancelNickname := context.WithTimeout(ctx, 30*time.Second)
+		defer cancelNickname()
+		_, err := retry(nicknameCtx, func() (*api.EnforcementPoint, error) {
+			return r.client.api.SetEnforcementPointNickname(nicknameCtx, api.SetNicknameParams{Name: name, Nickname: plan.Nickname.ValueString()})
 		})
 		if err != nil {
-			addAPIError(&resp.Diagnostics, "Cannot set nickname", err)
-			return
+			resp.Diagnostics.AddAttributeWarning(path.Root("nickname"), "Enforcement point active, nickname not confirmed",
+				"Run terraform apply again with refresh enabled to reconcile the nickname in place.\n\n"+apiErrorDetail(err))
 		}
 	}
-	resp.Diagnostics.Append(r.read(ctx, &plan)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 

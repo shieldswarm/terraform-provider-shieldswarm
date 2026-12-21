@@ -204,6 +204,72 @@ func TestCloudflareConnectionLifecycle(t *testing.T) {
 	}
 }
 
+func TestNicknameFailureKeepsActiveInstallation(t *testing.T) {
+	fake := newFakeAPI()
+	fake.denied["SetEnforcementPointNickname"] = true
+	config := cloudflareConfig("token-1", false)
+	const point = "shieldswarm_enforcement_point.www"
+	var installationID string
+	unitTest(t, fake,
+		resource.TestStep{
+			Config:             config,
+			ExpectNonEmptyPlan: true,
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr(point, "status", "active"),
+				resource.TestCheckResourceAttrWith(point, "installation_id", func(id string) error {
+					installationID = id
+					return nil
+				}),
+			),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				delete(fake.denied, "SetEnforcementPointNickname")
+			},
+			Config: config,
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(point, plancheck.ResourceActionUpdate),
+			}},
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr(point, "nickname", "www-prod"),
+				resource.TestCheckResourceAttrPtr(point, "installation_id", &installationID),
+			),
+		},
+	)
+}
+
+func TestAWSDestroyResumesAfterDisconnect(t *testing.T) {
+	const config = providerBlock + `
+resource "shieldswarm_aws_waf_connection" "prod" {
+  display_name       = "CloudFront"
+  account_id         = "123456789012"
+  include_cloudfront = true
+}
+`
+	fake := newFakeAPI()
+	fake.denied["DeleteConnectorConnection"] = true
+	unitTest(t, fake,
+		resource.TestStep{Config: config},
+		resource.TestStep{
+			Config:      providerBlock,
+			ExpectError: regexp.MustCompile("Cannot delete AWS WAF connection"),
+		},
+		resource.TestStep{
+			PreConfig: func() {
+				fake.mu.Lock()
+				defer fake.mu.Unlock()
+				delete(fake.denied, "DeleteConnectorConnection")
+			},
+			Config: providerBlock,
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("shieldswarm_aws_waf_connection.prod", plancheck.ResourceActionDestroy),
+			}},
+		},
+	)
+}
+
 // A connection disconnected outside Terraform, or by a destroy interrupted
 // before its delete, stays in state and is replaced: the replacement deletes
 // the leftover record, then creates a new connection.

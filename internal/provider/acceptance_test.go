@@ -36,7 +36,7 @@ func accPreCheck(t *testing.T, vars ...string) {
 		t.Fatalf("SHIELDSWARM_ENDPOINT: %v", err)
 	}
 	host := u.Hostname()
-	if ip := net.ParseIP(host); !(host == "localhost" || host == "host.docker.internal" || (ip != nil && ip.IsLoopback())) {
+	if host != "localhost" && host != "host.docker.internal" && !net.ParseIP(host).IsLoopback() {
 		t.Fatalf("refusing to run acceptance tests against %s: use a local stack", host)
 	}
 }
@@ -96,7 +96,7 @@ resource "shieldswarm_enforcement_point" "acc" {
 		resource.TestStep{Config: config("acc-two"), Check: resource.TestCheckResourceAttr(point, "nickname", "acc-two")},
 		// A new token rotates in place and leaves the zone installed.
 		resource.TestStep{
-			PreConfig: func() { os.Setenv("TF_VAR_token", os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2")) },
+			PreConfig: func() { t.Setenv("TF_VAR_token", os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2")) },
 			Config:    config("acc-two"),
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionUpdate),

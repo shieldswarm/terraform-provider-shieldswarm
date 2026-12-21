@@ -76,6 +76,8 @@ module "shieldswarm_role" {
   account_id         = data.aws_caller_identity.current.account_id
   regions            = [var.aws_region]
   permission_profile = var.permission_profile
+  # The module expects an empty list for profiles without an allowlist.
+  allowed_web_acl_arns = coalesce(shieldswarm_aws_waf_connection.prod.allowed_web_acl_arns, [])
 }
 
 resource "shieldswarm_aws_waf_connection_verification" "prod" {

@@ -125,14 +125,14 @@ func decodeRotate(t *testing.T, b []byte) rotateRequest {
 	for len(b) > 0 {
 		num, typ, n := protowire.ConsumeTag(b)
 		b = b[n:]
-		switch {
-		case typ == protowire.VarintType:
+		switch typ {
+		case protowire.VarintType:
 			v, n := protowire.ConsumeVarint(b)
 			b = b[n:]
 			if num == 3 {
 				r.expectedVersion = int64(v)
 			}
-		case typ == protowire.BytesType:
+		case protowire.BytesType:
 			v, n := protowire.ConsumeBytes(b)
 			b = b[n:]
 			switch num {

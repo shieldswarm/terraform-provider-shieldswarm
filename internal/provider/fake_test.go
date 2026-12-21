@@ -205,7 +205,9 @@ func (f *fakeAPI) GetConnectorConnection(_ context.Context, p api.GetConnectionP
 func (f *fakeAPI) SetConnectorAlertCentre(_ context.Context, p api.SetAlertCentreParams) (*api.Connection, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("SetConnectorAlertCentre", fmt.Sprint(p.ExpectedVersion))
+	if err := f.record("SetConnectorAlertCentre", fmt.Sprint(p.ExpectedVersion)); err != nil {
+		return nil, err
+	}
 	c := f.connections[p.Name]
 	if c == nil {
 		return nil, api.NotFoundError()
@@ -242,7 +244,9 @@ func (f *fakeAPI) DisconnectConnectorConnection(_ context.Context, p api.Disconn
 func (f *fakeAPI) DeleteConnectorConnection(_ context.Context, p api.DeleteConnectionParams) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("DeleteConnectorConnection", fmt.Sprint(p.ExpectedVersion))
+	if err := f.record("DeleteConnectorConnection", fmt.Sprint(p.ExpectedVersion)); err != nil {
+		return err
+	}
 	c := f.connections[p.Name]
 	if c == nil {
 		return api.NotFoundError()
@@ -306,7 +310,9 @@ func (f *fakeAPI) GetConnectorInstallation(_ context.Context, p api.GetInstallat
 func (f *fakeAPI) RemoveConnectorInstallation(_ context.Context, p api.RemoveInstallationParams) (*api.Installation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("RemoveConnectorInstallation", fmt.Sprint(p.ExpectedVersion))
+	if err := f.record("RemoveConnectorInstallation", fmt.Sprint(p.ExpectedVersion)); err != nil {
+		return nil, err
+	}
 	i := f.installations[p.Name]
 	if i == nil {
 		return nil, api.NotFoundError()

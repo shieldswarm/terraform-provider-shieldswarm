@@ -42,7 +42,7 @@ resource "shieldswarm_enforcement_point" "checkout" {
 
 ### Optional
 
-- `nickname` (String) Name shown in ShieldSwarm instead of the provider's name. Updates in place.
+- `nickname` (String) Name shown in ShieldSwarm instead of the provider's name. Updates in place. If setting it fails after activation, Terraform warns and keeps the point active. Run apply again with refresh enabled to retry.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 
 ### Read-Only

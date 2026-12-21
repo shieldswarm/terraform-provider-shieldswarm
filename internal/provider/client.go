@@ -156,9 +156,13 @@ func waitFor(ctx context.Context, what string, check func() (done bool, err erro
 const permissionHint = `The service account key is not allowed to do this. Grant the service account the "Enforcement points: Write" capability in ShieldSwarm, then apply again.`
 
 func addAPIError(d *diag.Diagnostics, summary string, err error) {
+	d.AddError(summary, apiErrorDetail(err))
+}
+
+func apiErrorDetail(err error) string {
 	detail := err.Error()
 	if api.IsCapabilityDenied(err) {
 		detail += "\n\n" + permissionHint
 	}
-	d.AddError(summary, detail)
+	return detail
 }
