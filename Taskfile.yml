@@ -2,6 +2,7 @@ version: "3"
 
 env:
   GOWORK: "off"
+  GOPRIVATE: github.com/shieldswarm/shieldswarm-go
 
 tasks:
   build:

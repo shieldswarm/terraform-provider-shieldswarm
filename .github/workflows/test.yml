@@ -8,35 +8,31 @@ on:
 permissions:
   contents: read
 
+env:
+  GOPRIVATE: github.com/shieldswarm/shieldswarm-go
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          path: terraform-provider-shieldswarm
-      # Until shieldswarm-go is published, go.mod replaces the SDK with ../platform.
-      - uses: actions/checkout@v5
-        with:
-          repository: shieldswarm/platform
-          token: ${{ secrets.PLATFORM_READ_TOKEN }}
-          path: platform
-          sparse-checkout: regional/sdk/go/sdk
+      # shieldswarm-go is private until it is published.
+      - name: Allow fetching shieldswarm-go
+        env:
+          TOKEN: ${{ secrets.SHIELDSWARM_GO_READ_TOKEN }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/shieldswarm/shieldswarm-go".insteadOf "https://github.com/shieldswarm/shieldswarm-go"
       - uses: actions/setup-go@v6
         with:
-          go-version-file: terraform-provider-shieldswarm/go.mod
+          go-version-file: go.mod
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.11.*"
           terraform_wrapper: false
       - name: Vet
-        working-directory: terraform-provider-shieldswarm
         run: go vet ./...
       - name: Unit tests against fakes
-        working-directory: terraform-provider-shieldswarm
         run: go test ./...
       - name: Docs are current
-        working-directory: terraform-provider-shieldswarm
         run: |
           go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name shieldswarm
           git diff --exit-code docs

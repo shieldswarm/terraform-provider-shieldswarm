@@ -16,7 +16,7 @@ import (
 	"github.com/shieldswarm/terraform-provider-shieldswarm/internal/api"
 )
 
-const defaultEndpoint = "https://api.shieldswarm.com"
+const defaultEndpoint = "https://app.shieldswarm.com"
 
 var workspacePattern = regexp.MustCompile(`^workspaces/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -64,7 +64,7 @@ func (p *shieldswarmProvider) Schema(_ context.Context, _ provider.SchemaRequest
 			},
 			"endpoint": schema.StringAttribute{
 				Optional:    true,
-				Description: "ShieldSwarm API origin that exchanges the key. Defaults to `SHIELDSWARM_ENDPOINT`, then `" + defaultEndpoint + "`. The Data Zone origin comes from the exchange.",
+				Description: "ShieldSwarm control plane origin that exchanges the key; HTTPS unless the host is loopback. Defaults to `SHIELDSWARM_ENDPOINT`, then `" + defaultEndpoint + "`. The Data Zone origin comes from the exchange.",
 			},
 		},
 	}

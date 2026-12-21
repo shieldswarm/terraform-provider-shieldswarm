@@ -7,23 +7,24 @@ on:
 permissions:
   contents: write
 
+env:
+  GOPRIVATE: github.com/shieldswarm/shieldswarm-go
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
-          path: terraform-provider-shieldswarm
           fetch-depth: 0
-      - uses: actions/checkout@v5
-        with:
-          repository: shieldswarm/platform
-          token: ${{ secrets.PLATFORM_READ_TOKEN }}
-          path: platform
-          sparse-checkout: regional/sdk/go/sdk
+      # shieldswarm-go is private until it is published.
+      - name: Allow fetching shieldswarm-go
+        env:
+          TOKEN: ${{ secrets.SHIELDSWARM_GO_READ_TOKEN }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/shieldswarm/shieldswarm-go".insteadOf "https://github.com/shieldswarm/shieldswarm-go"
       - uses: actions/setup-go@v6
         with:
-          go-version-file: terraform-provider-shieldswarm/go.mod
+          go-version-file: go.mod
       # The key registered on the shieldswarm Registry namespace.
       - id: gpg
         uses: crazy-max/ghaction-import-gpg@v6
@@ -32,7 +33,6 @@ jobs:
           passphrase: ${{ secrets.GPG_PASSPHRASE }}
       - uses: goreleaser/goreleaser-action@v6
         with:
-          workdir: terraform-provider-shieldswarm
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

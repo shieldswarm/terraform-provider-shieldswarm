@@ -1,6 +1,6 @@
 // Package api is the provider's only dependency on the ShieldSwarm Go SDK.
 //
-// The SDK is consumed today as github.com/shieldswarm/platform/regional/sdk/go/sdk
+// The SDK is consumed today as github.com/shieldswarm/shieldswarm-go
 // through a replace directive. When the public mirror
 // github.com/shieldswarm/shieldswarm-go is published, change the two imports
 // below and go.mod; nothing else in the provider imports the SDK.
@@ -11,8 +11,8 @@ import (
 	"errors"
 	"iter"
 
-	shieldswarm "github.com/shieldswarm/platform/regional/sdk/go/sdk"
-	"github.com/shieldswarm/platform/regional/sdk/go/sdk/integration"
+	shieldswarm "github.com/shieldswarm/shieldswarm-go"
+	"github.com/shieldswarm/shieldswarm-go/integration"
 )
 
 // Connector IDs the provider manages.
@@ -109,22 +109,27 @@ type Config struct {
 	APIKey    string
 }
 
-// Connect exchanges the API key and returns a session for the workspace.
+// ErrKeyRejected never includes the key.
+var ErrKeyRejected = errors.New("ShieldSwarm rejected the API key for this workspace: check api_key, workspace and that the service account key is active")
+
+// Connect exchanges the API key and returns a session for the workspace. The
+// SDK sends regional calls to the Data Zone origin the exchange returns.
 func Connect(ctx context.Context, cfg Config) (*Session, error) {
-	exchange := newAPIKeyExchange(cfg.Endpoint, cfg.Workspace, cfg.APIKey, nil)
-	bootstrap, err := exchange.current(ctx)
-	if err != nil {
-		return nil, err
-	}
 	client, err := shieldswarm.NewClient(
-		shieldswarm.WithBaseURL(bootstrap.origin),
-		shieldswarm.WithCredentialProvider(exchange),
+		shieldswarm.WithAPIKeyExchange(cfg.Endpoint, cfg.Workspace, cfg.APIKey),
 		shieldswarm.WithoutTelemetry(),
 	)
 	if err != nil {
 		return nil, err
 	}
-	return &Session{Tenant: bootstrap.tenant, Integration: service{client.Integration}}, nil
+	tenant, err := client.TenantID(ctx)
+	if errors.Is(err, shieldswarm.ErrAPIKeyRejected) {
+		return nil, ErrKeyRejected
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &Session{Tenant: tenant, Integration: service{client.Integration}}, nil
 }
 
 type service struct{ *integration.Service }

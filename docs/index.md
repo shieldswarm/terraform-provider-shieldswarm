@@ -202,5 +202,5 @@ The provider generates each connection and enforcement point ID before its first
 ### Optional
 
 - `api_key` (String, Sensitive) Service account API key with the Enforcement points Write capability. Defaults to `SHIELDSWARM_API_KEY`.
-- `endpoint` (String) ShieldSwarm API origin that exchanges the key. Defaults to `SHIELDSWARM_ENDPOINT`, then `https://api.shieldswarm.com`. The Data Zone origin comes from the exchange.
+- `endpoint` (String) ShieldSwarm control plane origin that exchanges the key; HTTPS unless the host is loopback. Defaults to `SHIELDSWARM_ENDPOINT`, then `https://app.shieldswarm.com`. The Data Zone origin comes from the exchange.
 - `workspace` (String) Workspace to manage, as `workspaces/{uuid}`. Defaults to `SHIELDSWARM_WORKSPACE`.

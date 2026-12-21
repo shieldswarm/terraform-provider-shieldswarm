@@ -13,15 +13,14 @@ The provider generates connection and installation UUIDs and saves them to state
 
 ## Develop
 
-The ShieldSwarm Go SDK is not published yet, so `go.mod` replaces it with a sibling checkout of `shieldswarm/platform`:
+The provider uses the ShieldSwarm Go SDK, `github.com/shieldswarm/shieldswarm-go`, pinned to a commit until it is tagged. The repository is private for now, so set `GOPRIVATE=github.com/shieldswarm/shieldswarm-go` and make sure git can read it.
 
 ```sh
-git clone git@github.com:shieldswarm/platform.git ../platform
 task test     # vet and unit tests against an in-memory fake API; needs Terraform 1.11+ on PATH
 task docs     # regenerate docs/ after changing a schema, templates/ or examples/
 ```
 
-Every SDK import lives in [`internal/api`](internal/api). When `github.com/shieldswarm/shieldswarm-go` is published, change the imports there and drop the `replace` from `go.mod`; nothing else imports the SDK.
+Every SDK import lives in [`internal/api`](internal/api).
 
 ## Acceptance tests
 
@@ -42,9 +41,9 @@ Tests skip when a variable is missing.
 | --- | --- |
 | ENG-701, ENG-702: service account keys on connector RPCs | The API rejects every call from the provider; acceptance tests cannot pass. |
 | ENG-703: `RotateConnectorCredential` | Changing `api_token` fails with a clear error; [`internal/api`](internal/api/api.go) has the stub to replace. |
-| ENG-704: `WithAPIKeyExchange` and `shieldswarm-go` | [`internal/api/exchange.go`](internal/api/exchange.go) does the exchange itself. The provider also needs the token's tenant to name resources, which the SDK option should expose. |
+| ENG-704: tagged `shieldswarm-go` release | `go.mod` pins a pseudo-version of branch `eng-704-initial-sdk`; move to the first tag. |
 | ENG-705: `shieldswarm/waf-role/aws` | The complete example's `module` source does not resolve yet. |
 
 ## Release
 
-Push a `v*` tag. The release workflow builds with GoReleaser and signs the checksums with the GPG key registered on the `shieldswarm` Registry namespace (`GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`). Both workflows need `PLATFORM_READ_TOKEN` to check out the SDK until it is public.
+Push a `v*` tag. The release workflow builds with GoReleaser and signs the checksums with the GPG key registered on the `shieldswarm` Registry namespace (`GPG_PRIVATE_KEY`, `GPG_PASSPHRASE`). Both workflows need `SHIELDSWARM_GO_READ_TOKEN`, a token that can read `shieldswarm/shieldswarm-go`, until that repository is public.
