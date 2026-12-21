@@ -1,0 +1,114 @@
+package provider
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/tfversion"
+)
+
+// Acceptance tests run with TF_ACC=1 against a local stack (see README), and
+// refuse any endpoint that is not on this machine: they must never reach
+// production.
+//
+//	SHIELDSWARM_ENDPOINT, SHIELDSWARM_API_KEY, SHIELDSWARM_WORKSPACE
+//	SHIELDSWARM_ACC_CLOUDFLARE_TOKEN, SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID
+//	SHIELDSWARM_ACC_AWS_ACCOUNT_ID, SHIELDSWARM_ACC_AWS_ROLE_ARN, SHIELDSWARM_ACC_AWS_WEB_ACL_ARN (optional; AWS steps skip without them)
+func accPreCheck(t *testing.T, vars ...string) {
+	t.Helper()
+	for _, v := range append([]string{"SHIELDSWARM_ENDPOINT", "SHIELDSWARM_API_KEY", "SHIELDSWARM_WORKSPACE"}, vars...) {
+		if os.Getenv(v) == "" {
+			t.Skipf("%s is not set", v)
+		}
+	}
+	u, err := url.Parse(os.Getenv("SHIELDSWARM_ENDPOINT"))
+	if err != nil {
+		t.Fatalf("SHIELDSWARM_ENDPOINT: %v", err)
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); !(host == "localhost" || host == "host.docker.internal" || (ip != nil && ip.IsLoopback())) {
+		t.Fatalf("refusing to run acceptance tests against %s: use a local stack", host)
+	}
+}
+
+func accTest(t *testing.T, steps ...resource.TestStep) {
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks:   []tfversion.TerraformVersionCheck{tfversion.SkipBelow(tfversion.Version1_11_0)},
+		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){"shieldswarm": providerserver.NewProtocol6WithError(New("acc")())},
+		Steps:                    steps,
+	})
+}
+
+func TestAccCloudflare(t *testing.T) {
+	accPreCheck(t, "SHIELDSWARM_ACC_CLOUDFLARE_TOKEN", "SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID")
+	config := func(nickname string) string {
+		return fmt.Sprintf(`
+variable "token" {
+  type      = string
+  sensitive = true
+}
+
+resource "shieldswarm_cloudflare_connection" "acc" {
+  display_name = "terraform acceptance"
+  api_token    = var.token
+}
+
+resource "shieldswarm_enforcement_point" "acc" {
+  connection_name = shieldswarm_cloudflare_connection.acc.name
+  resource_id     = %q
+  nickname        = %q
+}
+`, os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID"), nickname)
+	}
+	t.Setenv("TF_VAR_token", os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_TOKEN"))
+	accTest(t,
+		resource.TestStep{
+			Config: config("acc-one"),
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr("shieldswarm_cloudflare_connection.acc", "status", "active"),
+				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "status", "active"),
+			),
+		},
+		resource.TestStep{Config: config("acc-two"), Check: resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "nickname", "acc-two")},
+		resource.TestStep{ResourceName: "shieldswarm_cloudflare_connection.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
+		resource.TestStep{ResourceName: "shieldswarm_enforcement_point.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
+	)
+}
+
+func TestAccAWSWAF(t *testing.T) {
+	accPreCheck(t, "SHIELDSWARM_ACC_AWS_ACCOUNT_ID", "SHIELDSWARM_ACC_AWS_ROLE_ARN", "SHIELDSWARM_ACC_AWS_WEB_ACL_ARN")
+	config := fmt.Sprintf(`
+resource "shieldswarm_aws_waf_connection" "acc" {
+  display_name       = "terraform acceptance"
+  account_id         = %q
+  include_cloudfront = true
+}
+
+resource "shieldswarm_aws_waf_connection_verification" "acc" {
+  connection_name = shieldswarm_aws_waf_connection.acc.name
+  role_arn        = %q
+}
+
+resource "shieldswarm_enforcement_point" "acc" {
+  connection_name = shieldswarm_aws_waf_connection_verification.acc.connection_name
+  resource_id     = %q
+}
+`, os.Getenv("SHIELDSWARM_ACC_AWS_ACCOUNT_ID"), os.Getenv("SHIELDSWARM_ACC_AWS_ROLE_ARN"), os.Getenv("SHIELDSWARM_ACC_AWS_WEB_ACL_ARN"))
+	accTest(t,
+		resource.TestStep{
+			Config: config,
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttrSet("shieldswarm_aws_waf_connection.acc", "external_id"),
+				resource.TestCheckResourceAttr("shieldswarm_aws_waf_connection_verification.acc", "status", "active"),
+				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "status", "active"),
+			),
+		},
+		resource.TestStep{ResourceName: "shieldswarm_enforcement_point.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
+	)
+}

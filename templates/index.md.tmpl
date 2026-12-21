@@ -1,0 +1,60 @@
+---
+page_title: "ShieldSwarm Provider"
+description: |-
+  Connect Cloudflare WAF and AWS WAF to ShieldSwarm and choose which zones and Web ACLs it protects.
+---
+
+# ShieldSwarm Provider
+
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key with the **Enforcement points: Write** capability.
+
+Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## Onboarding Cloudflare and AWS WAF
+
+Each resource is one ShieldSwarm object:
+
+| Resource | What it does |
+| --- | --- |
+| `shieldswarm_cloudflare_connection` | Connects a Cloudflare account with a scoped API token. |
+| `shieldswarm_aws_waf_connection` | Prepares an AWS connection and returns the trusted principal and external ID for the IAM role. |
+| `shieldswarm_aws_waf_connection_verification` | Verifies the role and activates the AWS connection. |
+| `shieldswarm_enforcement_point` | Adds one zone or Web ACL. |
+
+AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
+
+{{ tffile "examples/complete/main.tf" }}
+
+## Keep ShieldSwarm's rules when you manage your WAF with Terraform
+
+ShieldSwarm writes its rules into your Cloudflare zone ruleset and AWS Web ACL. Terraform's `cloudflare_ruleset` and `aws_wafv2_web_acl` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
+
+```terraform
+resource "aws_wafv2_web_acl" "checkout" {
+  # ...
+  lifecycle {
+    ignore_changes = [rule]
+  }
+}
+
+resource "cloudflare_ruleset" "zone_waf" {
+  # ...
+  lifecycle {
+    ignore_changes = [rules]
+  }
+}
+```
+
+## Destroying resources removes protection
+
+Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone or Web ACL. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone or Web ACL it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
+
+## Retries and concurrent changes
+
+The provider generates each connection and enforcement point ID before its first request and derives idempotency keys from it, so a retried request replays instead of creating a duplicate. Updates send the version Terraform last read, so a change made in the UI in the meantime fails with a conflict instead of being overwritten; run `terraform apply` again to pick it up.
+
+{{ .SchemaMarkdown | trimspace }}

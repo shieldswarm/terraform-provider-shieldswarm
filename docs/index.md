@@ -1,0 +1,206 @@
+---
+page_title: "ShieldSwarm Provider"
+description: |-
+  Connect Cloudflare WAF and AWS WAF to ShieldSwarm and choose which zones and Web ACLs it protects.
+---
+
+# ShieldSwarm Provider
+
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key with the **Enforcement points: Write** capability.
+
+Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
+
+## Example Usage
+
+```terraform
+terraform {
+  required_providers {
+    shieldswarm = {
+      source = "shieldswarm/shieldswarm"
+    }
+  }
+}
+
+# Prefer SHIELDSWARM_API_KEY and SHIELDSWARM_WORKSPACE in the environment.
+provider "shieldswarm" {
+  api_key   = var.shieldswarm_api_key
+  workspace = "workspaces/0d6c0c4e-1b2a-4c3d-8e9f-0a1b2c3d4e5f"
+}
+
+variable "shieldswarm_api_key" {
+  type      = string
+  sensitive = true
+}
+```
+
+## Onboarding Cloudflare and AWS WAF
+
+Each resource is one ShieldSwarm object:
+
+| Resource | What it does |
+| --- | --- |
+| `shieldswarm_cloudflare_connection` | Connects a Cloudflare account with a scoped API token. |
+| `shieldswarm_aws_waf_connection` | Prepares an AWS connection and returns the trusted principal and external ID for the IAM role. |
+| `shieldswarm_aws_waf_connection_verification` | Verifies the role and activates the AWS connection. |
+| `shieldswarm_enforcement_point` | Adds one zone or Web ACL. |
+
+AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
+
+```terraform
+# Connects one Cloudflare account and one AWS account to ShieldSwarm and adds
+# one zone and one Web ACL as enforcement points. Only the service account key
+# is created in the ShieldSwarm UI.
+
+terraform {
+  required_version = ">= 1.11" # write-only api_token
+  required_providers {
+    shieldswarm = {
+      source  = "shieldswarm/shieldswarm"
+      version = "~> 0.1"
+    }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.0"
+    }
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.0"
+    }
+  }
+}
+
+# SHIELDSWARM_API_KEY holds a service account key with the
+# "Enforcement points: Write" capability.
+provider "shieldswarm" {
+  workspace = var.shieldswarm_workspace
+}
+
+provider "cloudflare" {}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+# --- Cloudflare: one token, then one enforcement point per zone -------------
+
+data "cloudflare_zone" "www" {
+  zone_id = var.cloudflare_zone_id
+}
+
+data "cloudflare_api_token_permission_groups_list" "all" {}
+
+locals {
+  shieldswarm_permission_groups = [
+    for group in data.cloudflare_api_token_permission_groups_list.all.result : group.id
+    if contains(["Zone Read", "Zone WAF Write", "Analytics Read"], group.name) && contains(group.scopes, "com.cloudflare.api.account.zone")
+  ]
+}
+
+resource "cloudflare_api_token" "shieldswarm" {
+  name = "shieldswarm"
+  policies = [{
+    effect            = "allow"
+    permission_groups = [for id in local.shieldswarm_permission_groups : { id = id }]
+    resources = jsonencode({
+      "com.cloudflare.api.account.zone.${data.cloudflare_zone.www.zone_id}" = "*"
+    })
+  }]
+}
+
+resource "shieldswarm_cloudflare_connection" "main" {
+  display_name = "Cloudflare"
+  api_token    = cloudflare_api_token.shieldswarm.value # write-only; a new token rotates in place
+}
+
+resource "shieldswarm_enforcement_point" "www" {
+  connection_name = shieldswarm_cloudflare_connection.main.name
+  resource_id     = data.cloudflare_zone.www.zone_id
+  nickname        = "www-prod"
+}
+
+# --- AWS: prepare, create the role, verify, then one point per Web ACL ------
+
+data "aws_caller_identity" "current" {}
+
+resource "shieldswarm_aws_waf_connection" "prod" {
+  display_name       = "AWS prod"
+  account_id         = data.aws_caller_identity.current.account_id
+  regions            = [var.aws_region]
+  include_cloudfront = false
+  permission_profile = var.permission_profile
+}
+
+module "shieldswarm_role" {
+  source = "shieldswarm/waf-role/aws"
+
+  principal_arn      = shieldswarm_aws_waf_connection.prod.trusted_principal_arn
+  external_id        = shieldswarm_aws_waf_connection.prod.external_id
+  connection_id      = shieldswarm_aws_waf_connection.prod.connection_id
+  account_id         = data.aws_caller_identity.current.account_id
+  regions            = [var.aws_region]
+  permission_profile = var.permission_profile
+}
+
+resource "shieldswarm_aws_waf_connection_verification" "prod" {
+  connection_name = shieldswarm_aws_waf_connection.prod.name
+  role_arn        = module.shieldswarm_role.role_arn
+}
+
+data "aws_wafv2_web_acl" "checkout" {
+  name  = var.aws_web_acl_name
+  scope = "REGIONAL"
+}
+
+resource "shieldswarm_enforcement_point" "checkout" {
+  connection_name = shieldswarm_aws_waf_connection_verification.prod.connection_name
+  resource_id     = data.aws_wafv2_web_acl.checkout.arn
+  nickname        = "checkout-prod"
+}
+
+# If you manage the zone's WAF ruleset or the Web ACL with Terraform yourself,
+# ignore their rules there; otherwise every apply removes ShieldSwarm's rules:
+#
+# resource "aws_wafv2_web_acl" "checkout" {
+#   ...
+#   lifecycle {
+#     ignore_changes = [rule]
+#   }
+# }
+```
+
+## Keep ShieldSwarm's rules when you manage your WAF with Terraform
+
+ShieldSwarm writes its rules into your Cloudflare zone ruleset and AWS Web ACL. Terraform's `cloudflare_ruleset` and `aws_wafv2_web_acl` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
+
+```terraform
+resource "aws_wafv2_web_acl" "checkout" {
+  # ...
+  lifecycle {
+    ignore_changes = [rule]
+  }
+}
+
+resource "cloudflare_ruleset" "zone_waf" {
+  # ...
+  lifecycle {
+    ignore_changes = [rules]
+  }
+}
+```
+
+## Destroying resources removes protection
+
+Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone or Web ACL. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone or Web ACL it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
+
+## Retries and concurrent changes
+
+The provider generates each connection and enforcement point ID before its first request and derives idempotency keys from it, so a retried request replays instead of creating a duplicate. Updates send the version Terraform last read, so a change made in the UI in the meantime fails with a conflict instead of being overwritten; run `terraform apply` again to pick it up.
+
+<!-- schema generated by tfplugindocs -->
+## Schema
+
+### Optional
+
+- `api_key` (String, Sensitive) Service account API key with the Enforcement points Write capability. Defaults to `SHIELDSWARM_API_KEY`.
+- `endpoint` (String) ShieldSwarm API origin that exchanges the key. Defaults to `SHIELDSWARM_ENDPOINT`, then `https://api.shieldswarm.com`. The Data Zone origin comes from the exchange.
+- `workspace` (String) Workspace to manage, as `workspaces/{uuid}`. Defaults to `SHIELDSWARM_WORKSPACE`.

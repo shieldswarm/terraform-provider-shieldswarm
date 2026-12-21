@@ -1,0 +1,39 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: terraform-provider-shieldswarm
+          fetch-depth: 0
+      - uses: actions/checkout@v5
+        with:
+          repository: shieldswarm/platform
+          token: ${{ secrets.PLATFORM_READ_TOKEN }}
+          path: platform
+          sparse-checkout: regional/sdk/go/sdk
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: terraform-provider-shieldswarm/go.mod
+      # The key registered on the shieldswarm Registry namespace.
+      - id: gpg
+        uses: crazy-max/ghaction-import-gpg@v6
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          workdir: terraform-provider-shieldswarm
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}

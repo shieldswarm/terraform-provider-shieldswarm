@@ -1,0 +1,18 @@
+version: "3"
+
+env:
+  GOWORK: "off"
+
+tasks:
+  build:
+    cmds: [go build ./...]
+  test:
+    desc: Unit tests against fakes (needs Terraform 1.11+ on PATH)
+    cmds: [go vet ./..., go test ./...]
+  testacc:
+    desc: Acceptance tests against a local ShieldSwarm stack (see README)
+    env: {TF_ACC: "1"}
+    cmds: [go test ./internal/provider -run TestAcc -v -timeout 60m]
+  docs:
+    desc: Regenerate docs/ from the schema, templates/ and examples/
+    cmds: [go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name shieldswarm]
