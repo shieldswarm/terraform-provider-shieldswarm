@@ -1,0 +1,42 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GOPRIVATE: github.com/shieldswarm/shieldswarm-go
+
+jobs:
+  test:
+    # Forks get no secrets, so they cannot fetch the private shieldswarm-go.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      # shieldswarm-go is private until it is published.
+      - name: Allow fetching shieldswarm-go
+        env:
+          TOKEN: ${{ secrets.SHIELDSWARM_GO_READ_TOKEN }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/shieldswarm/shieldswarm-go".insteadOf "https://github.com/shieldswarm/shieldswarm-go"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          # The cache would hold private shieldswarm-go source; enable it once that repository is public.
+          cache: false
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.*"
+          terraform_wrapper: false
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests against fakes
+        run: go test ./...
+      - name: Docs are current
+        run: |
+          go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name shieldswarm
+          git diff --exit-code docs

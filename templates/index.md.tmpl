@@ -1,0 +1,119 @@
+---
+page_title: "ShieldSwarm Provider"
+description: |-
+  Connect Cloudflare WAF and AWS WAF to ShieldSwarm and choose which zones and Web ACLs it protects.
+---
+
+# ShieldSwarm Provider
+
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
+
+Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
+
+## Example Usage
+
+{{ tffile "examples/provider/provider.tf" }}
+
+## Onboarding Cloudflare and AWS WAF
+
+Each resource is one ShieldSwarm object:
+
+| Resource | What it does |
+| --- | --- |
+| `shieldswarm_cloudflare_connection` | Connects a Cloudflare account with a scoped API token. |
+| `shieldswarm_aws_waf_connection` | Prepares an AWS connection and returns the trusted principal and external ID for the IAM role. |
+| `shieldswarm_aws_waf_connection_verification` | Verifies the role and activates the AWS connection. |
+| `shieldswarm_enforcement_point` | Adds one zone or Web ACL. |
+
+AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
+
+{{ tffile "examples/complete/main.tf" }}
+
+## AWS permissions for the Terraform runner
+
+The `shieldswarm/waf-role/aws` module creates one IAM role, `ShieldSwarmAWSWAF-{connection id}`, with inline policies. The credentials Terraform runs with need these actions on `arn:aws:iam::{account}:role/ShieldSwarmAWSWAF-*`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageShieldSwarmRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListRoleTags",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:DeleteRole"
+      ],
+      "Resource": "arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-*"
+    }
+  ]
+}
+```
+
+The complete example also reads the Cloudflare token secret (`secretsmanager:GetSecretValue` on that secret, plus `kms:Decrypt` if it uses a customer managed key) and looks up the Web ACL (`wafv2:ListWebACLs` and `wafv2:GetWebACL`). It needs no WAF write permissions: ShieldSwarm changes Web ACLs through the role.
+
+## Supplying the Cloudflare API token
+
+Create the token once in the Cloudflare dashboard, preferably as an account-owned token, with **Zone Read**, **Zone WAF Write** and **Analytics Read** on the zones ShieldSwarm should protect. Store it in a secrets manager and read it with an ephemeral resource, as the example above does with `aws_secretsmanager_secret_version` (AWS provider 5.77.0 or later). The token then never appears in your plan or state, and your Terraform runner needs no Cloudflare credential. To rotate the token, update the secret: the next apply rotates it in place and zones stay protected.
+
+Without a secrets manager, pass the token in an ephemeral variable and set it with `TF_VAR_cloudflare_api_token`:
+
+```terraform
+variable "cloudflare_api_token" {
+  type      = string
+  ephemeral = true
+  sensitive = true
+}
+
+resource "shieldswarm_cloudflare_connection" "main" {
+  display_name = "Cloudflare"
+  api_token    = var.cloudflare_api_token
+}
+```
+
+### Advanced: creating the token with Terraform
+
+You can create the token with `cloudflare_api_token` instead. This has two costs: the runner needs a Cloudflare credential with **API Tokens: Edit**, which can create tokens with any permission and is effectively account admin, and `cloudflare_api_token.value` is stored in plaintext in your state.
+
+{{ tffile "examples/cloudflare-token-automated/main.tf" }}
+
+## Keep ShieldSwarm's rules when you manage your WAF with Terraform
+
+ShieldSwarm writes its rules into your Cloudflare zone ruleset and AWS Web ACL. Terraform's `cloudflare_ruleset` and `aws_wafv2_web_acl` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
+
+```terraform
+resource "aws_wafv2_web_acl" "checkout" {
+  # ...
+  lifecycle {
+    ignore_changes = [rule]
+  }
+}
+
+resource "cloudflare_ruleset" "zone_waf" {
+  # ...
+  lifecycle {
+    ignore_changes = [rules]
+  }
+}
+```
+
+## Destroying resources removes protection
+
+Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone or Web ACL. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone or Web ACL it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
+
+## Retries and concurrent changes
+
+The provider generates each connection and enforcement point ID before its first request and derives idempotency keys from it, so a retried request replays instead of creating a duplicate. Updates send the version Terraform last read, so a change made in the UI in the meantime fails with a conflict instead of being overwritten; run `terraform apply` again to pick it up.
+
+{{ .SchemaMarkdown | trimspace }}

@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GOPRIVATE: github.com/shieldswarm/shieldswarm-go
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # shieldswarm-go is private until it is published.
+      - name: Allow fetching shieldswarm-go
+        env:
+          TOKEN: ${{ secrets.SHIELDSWARM_GO_READ_TOKEN }}
+        run: git config --global url."https://x-access-token:${TOKEN}@github.com/shieldswarm/shieldswarm-go".insteadOf "https://github.com/shieldswarm/shieldswarm-go"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The key registered on the shieldswarm Registry namespace.
+      - id: gpg
+        uses: crazy-max/ghaction-import-gpg@v6
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
