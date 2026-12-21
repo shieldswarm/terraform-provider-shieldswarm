@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
       # The key registered on the shieldswarm Registry namespace.
       - id: gpg
         uses: crazy-max/ghaction-import-gpg@v6

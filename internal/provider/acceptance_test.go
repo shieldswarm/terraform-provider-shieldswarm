@@ -22,7 +22,8 @@ import (
 //
 //	SHIELDSWARM_ENDPOINT, SHIELDSWARM_API_KEY, SHIELDSWARM_WORKSPACE
 //	SHIELDSWARM_ACC_CLOUDFLARE_TOKEN, SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2 (rotation), SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID
-//	SHIELDSWARM_ACC_AWS_ACCOUNT_ID, SHIELDSWARM_ACC_AWS_ROLE_ARN, SHIELDSWARM_ACC_AWS_WEB_ACL_ARN (optional; AWS steps skip without them)
+//	SHIELDSWARM_ACC_AWS_ACCOUNT_ID, SHIELDSWARM_ACC_AWS_WEB_ACL_ARN (optional; AWS steps skip without them).
+//	The stack's AWS stub must accept the role ShieldSwarmAWSWAF-{connection id} in that account.
 func accPreCheck(t *testing.T, vars ...string) {
 	t.Helper()
 	for _, v := range append([]string{"SHIELDSWARM_ENDPOINT", "SHIELDSWARM_API_KEY", "SHIELDSWARM_WORKSPACE"}, vars...) {
@@ -116,7 +117,7 @@ resource "shieldswarm_enforcement_point" "acc" {
 }
 
 func TestAccAWSWAF(t *testing.T) {
-	accPreCheck(t, "SHIELDSWARM_ACC_AWS_ACCOUNT_ID", "SHIELDSWARM_ACC_AWS_ROLE_ARN", "SHIELDSWARM_ACC_AWS_WEB_ACL_ARN")
+	accPreCheck(t, "SHIELDSWARM_ACC_AWS_ACCOUNT_ID", "SHIELDSWARM_ACC_AWS_WEB_ACL_ARN")
 	config := fmt.Sprintf(`
 resource "shieldswarm_aws_waf_connection" "acc" {
   display_name       = "terraform acceptance"
@@ -126,14 +127,14 @@ resource "shieldswarm_aws_waf_connection" "acc" {
 
 resource "shieldswarm_aws_waf_connection_verification" "acc" {
   connection_name = shieldswarm_aws_waf_connection.acc.name
-  role_arn        = %q
+  role_arn        = "arn:aws:iam::${shieldswarm_aws_waf_connection.acc.account_id}:role/ShieldSwarmAWSWAF-${shieldswarm_aws_waf_connection.acc.connection_id}"
 }
 
 resource "shieldswarm_enforcement_point" "acc" {
   connection_name = shieldswarm_aws_waf_connection_verification.acc.connection_name
   resource_id     = %q
 }
-`, os.Getenv("SHIELDSWARM_ACC_AWS_ACCOUNT_ID"), os.Getenv("SHIELDSWARM_ACC_AWS_ROLE_ARN"), os.Getenv("SHIELDSWARM_ACC_AWS_WEB_ACL_ARN"))
+`, os.Getenv("SHIELDSWARM_ACC_AWS_ACCOUNT_ID"), os.Getenv("SHIELDSWARM_ACC_AWS_WEB_ACL_ARN"))
 	accTest(t,
 		resource.TestStep{
 			Config: config,

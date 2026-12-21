@@ -47,11 +47,8 @@ func unitTest(t *testing.T, fake *fakeAPI, steps ...resource.TestStep) {
 		CheckDestroy: func(*terraform.State) error {
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
-			for name, c := range fake.connections {
-				// Connections disconnected outside Terraform are not in state.
-				if c.conn.Status != 3 {
-					return fmt.Errorf("%s left after destroy", name)
-				}
+			for name := range fake.connections {
+				return fmt.Errorf("%s left after destroy", name)
 			}
 			for name, i := range fake.installations {
 				if i.inst.Status != 4 {
@@ -207,7 +204,10 @@ func TestCloudflareConnectionLifecycle(t *testing.T) {
 	}
 }
 
-func TestCloudflareConnectionRecreatedWhenDisconnectedOutsideTerraform(t *testing.T) {
+// A connection disconnected outside Terraform, or by a destroy interrupted
+// before its delete, stays in state and is replaced: the replacement deletes
+// the leftover record, then creates a new connection.
+func TestDisconnectedConnectionIsReplaced(t *testing.T) {
 	fake := newFakeAPI()
 	config := providerBlock + `
 resource "shieldswarm_cloudflare_connection" "main" {
@@ -215,22 +215,67 @@ resource "shieldswarm_cloudflare_connection" "main" {
   api_token    = "token-1"
 }
 `
+	var old string
 	unitTest(t, fake,
-		resource.TestStep{Config: config},
+		resource.TestStep{Config: config, Check: func(s *terraform.State) error {
+			old = s.RootModule().Resources["shieldswarm_cloudflare_connection.main"].Primary.Attributes["name"]
+			return nil
+		}},
 		resource.TestStep{
 			PreConfig: func() {
 				fake.mu.Lock()
 				defer fake.mu.Unlock()
-				for _, c := range fake.connections {
-					c.conn.Status = 3 // disconnected in the UI
-				}
+				fake.connections[old].conn.Status = 3 // disconnected
 			},
 			Config: config,
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-				plancheck.ExpectResourceAction("shieldswarm_cloudflare_connection.main", plancheck.ResourceActionCreate),
+				plancheck.ExpectResourceAction("shieldswarm_cloudflare_connection.main", plancheck.ResourceActionDestroyBeforeCreate),
 			}},
+			Check: func(*terraform.State) error {
+				if fake.connection(old) != nil {
+					return fmt.Errorf("disconnected record %s was not deleted", old)
+				}
+				return nil
+			},
 		},
 	)
+}
+
+// Adding regions to a CloudFront-only connection replaces it; the API cannot
+// change a connection's scope in place.
+func TestAWSWAFConnectionAddingRegionsReplaces(t *testing.T) {
+	fake := newFakeAPI()
+	config := func(regions string) string {
+		return providerBlock + `
+resource "shieldswarm_aws_waf_connection" "prod" {
+  display_name       = "AWS prod"
+  account_id         = "123456789012"
+  include_cloudfront = true
+  ` + regions + `
+}
+`
+	}
+	unitTest(t, fake,
+		resource.TestStep{Config: config("")},
+		resource.TestStep{
+			Config: config(`regions = ["eu-west-1"]`),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("shieldswarm_aws_waf_connection.prod", plancheck.ResourceActionDestroyBeforeCreate),
+			}},
+			Check: resource.TestCheckResourceAttr("shieldswarm_aws_waf_connection.prod", "regions.#", "1"),
+		},
+	)
+}
+
+// A transient failure setting the nickname of an already active point is
+// retried instead of failing the create, which would taint the point.
+func TestEnforcementPointNicknameRetriedAfterActivation(t *testing.T) {
+	fake := newFakeAPI()
+	fake.failNext["SetEnforcementPointNickname"] = 2
+	unitTest(t, fake, resource.TestStep{
+		Config: cloudflareConfig("token-1", false),
+		Check:  resource.TestCheckResourceAttr("shieldswarm_enforcement_point.www", "nickname", "www-prod"),
+	})
 }
 
 func awsConfig(profile, arns string, alertCentre bool) string {

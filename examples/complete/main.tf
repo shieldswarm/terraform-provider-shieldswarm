@@ -61,6 +61,8 @@ resource "shieldswarm_aws_waf_connection" "prod" {
   regions            = [var.aws_region]
   include_cloudfront = false
   permission_profile = var.permission_profile
+  # exact_arns lists the Web ACLs ShieldSwarm may update; other profiles take none.
+  allowed_web_acl_arns = var.permission_profile == "exact_arns" ? [data.aws_wafv2_web_acl.checkout.arn] : null
 }
 
 module "shieldswarm_role" {

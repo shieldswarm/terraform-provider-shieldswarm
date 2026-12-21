@@ -61,7 +61,7 @@ func (r *awsWAFConnectionVerificationResource) Schema(ctx context.Context, _ res
 			},
 			"role_arn": schema.StringAttribute{
 				Required: true, Description: "ARN of the role created with the role module (its `role_arn` output). Changing it verifies again.",
-				PlanModifiers: []planmodifier.String{replaceStringUnlessImported()},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"status": schema.StringAttribute{
 				Computed: true, Description: "Connection status; `active` once verified.",

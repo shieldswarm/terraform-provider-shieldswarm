@@ -321,7 +321,9 @@ func (f *fakeAPI) RemoveConnectorInstallation(_ context.Context, p api.RemoveIns
 func (f *fakeAPI) SetEnforcementPointNickname(_ context.Context, p api.SetNicknameParams) (*api.EnforcementPoint, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("SetEnforcementPointNickname", p.Nickname)
+	if err := f.record("SetEnforcementPointNickname", p.Nickname); err != nil {
+		return nil, err
+	}
 	i := f.installations[p.Name]
 	if i == nil {
 		return nil, api.NotFoundError()

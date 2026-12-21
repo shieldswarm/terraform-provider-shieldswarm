@@ -15,7 +15,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -27,6 +29,7 @@ import (
 var (
 	_ resource.ResourceWithImportState    = &awsWAFConnectionResource{}
 	_ resource.ResourceWithValidateConfig = &awsWAFConnectionResource{}
+	_ resource.ResourceWithModifyPlan     = &awsWAFConnectionResource{}
 )
 
 type awsWAFConnectionResource struct{ client *client }
@@ -75,27 +78,27 @@ func (r *awsWAFConnectionResource) Schema(ctx context.Context, _ resource.Schema
 			"account_id": schema.StringAttribute{
 				Required: true, Description: "12-digit AWS account ID.",
 				Validators:    []validator.String{stringvalidator.RegexMatches(accountIDPattern, "must be a 12-digit AWS account ID")},
-				PlanModifiers: []planmodifier.String{replaceStringUnlessImported()},
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"regions": schema.SetAttribute{
 				Optional: true, ElementType: types.StringType, Description: "AWS regions whose regional Web ACLs ShieldSwarm may use. Omit for CloudFront only.",
 				Validators:    []validator.Set{setvalidator.SizeBetween(1, 64)},
-				PlanModifiers: []planmodifier.Set{replaceSetUnlessImported()},
+				PlanModifiers: []planmodifier.Set{setplanmodifier.RequiresReplace()},
 			},
 			"include_cloudfront": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false), Description: "Include global (CloudFront) Web ACLs.",
-				PlanModifiers: []planmodifier.Bool{replaceBoolUnlessImported()},
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
 			},
 			"permission_profile": schema.StringAttribute{
 				Optional: true, Computed: true, Default: stringdefault.StaticString("standard"),
 				MarkdownDescription: "`standard` (any Web ACL in the scopes), `tagged` (only Web ACLs carrying `tag_key`=`tag_value`) or `exact_arns` (only `allowed_web_acl_arns`). Same values as the role module.",
 				Validators:          []validator.String{stringvalidator.OneOf("standard", "tagged", "exact_arns")},
-				PlanModifiers:       []planmodifier.String{replaceStringUnlessImported()},
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"allowed_web_acl_arns": schema.SetAttribute{
 				Optional: true, ElementType: types.StringType, MarkdownDescription: "Web ACL ARNs ShieldSwarm may update. Required when `permission_profile` is `exact_arns`.",
 				Validators:    []validator.Set{setvalidator.SizeAtLeast(1)},
-				PlanModifiers: []planmodifier.Set{replaceSetUnlessImported()},
+				PlanModifiers: []planmodifier.Set{setplanmodifier.RequiresReplace()},
 			},
 			"alert_centre_enabled": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
@@ -131,6 +134,10 @@ func (r *awsWAFConnectionResource) ValidateConfig(ctx context.Context, req resou
 	if !cfg.IncludeCloudFront.IsUnknown() && !cfg.Regions.IsUnknown() && !cfg.IncludeCloudFront.ValueBool() && (cfg.Regions.IsNull() || len(cfg.Regions.Elements()) == 0) {
 		resp.Diagnostics.AddAttributeError(path.Root("regions"), "No scope", "Set at least one region or include_cloudfront = true.")
 	}
+}
+
+func (r *awsWAFConnectionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	replaceIfDisconnected(ctx, req, resp)
 }
 
 func (r *awsWAFConnectionResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -205,8 +212,7 @@ func (r *awsWAFConnectionResource) Read(ctx context.Context, req resource.ReadRe
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update changes Alert Centre consent. Every other argument replaces the
-// connection, except right after import, when state learns them from config.
+// Update changes Alert Centre consent; every other argument replaces the connection.
 func (r *awsWAFConnectionResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state awsWAFConnectionModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)

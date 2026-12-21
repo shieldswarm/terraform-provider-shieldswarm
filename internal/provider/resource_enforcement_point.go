@@ -149,7 +149,12 @@ func (r *enforcementPointResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 	if !plan.Nickname.IsNull() {
-		if _, err := r.client.api.SetEnforcementPointNickname(ctx, api.SetNicknameParams{Name: name, Nickname: plan.Nickname.ValueString()}); err != nil {
+		// The point is already enforcing. A failed create would taint it and
+		// the next apply would remove its rules, so retry transient failures.
+		_, err := retry(ctx, func() (*api.EnforcementPoint, error) {
+			return r.client.api.SetEnforcementPointNickname(ctx, api.SetNicknameParams{Name: name, Nickname: plan.Nickname.ValueString()})
+		})
+		if err != nil {
 			addAPIError(&resp.Diagnostics, "Cannot set nickname", err)
 			return
 		}

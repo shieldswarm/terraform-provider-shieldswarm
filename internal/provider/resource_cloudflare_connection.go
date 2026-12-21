@@ -158,7 +158,8 @@ func (r *cloudflareConnectionResource) Read(ctx context.Context, req resource.Re
 // ModifyPlan plans an update when the configured token differs from the one
 // last sent, so Update can rotate it.
 func (r *cloudflareConnectionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+	replaceIfDisconnected(ctx, req, resp)
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
 		return
 	}
 	var token, id types.String

@@ -5,25 +5,36 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/shieldswarm/terraform-provider-shieldswarm/internal/api"
 )
 
-// getConnection returns nil when the connection no longer exists, including
-// when it is disconnected: Terraform should create a new one.
+// getConnection returns nil when the connection no longer exists.
 func (c *client) getConnection(ctx context.Context, connector, name string) (*api.Connection, error) {
 	conn, err := c.api.GetConnectorConnection(ctx, api.GetConnectionParams{ConnectorID: connector, Name: name})
 	if api.IsNotFound(err) {
 		return nil, nil
 	}
-	if err != nil {
-		return nil, err
+	return conn, err
+}
+
+// replaceIfDisconnected plans a replacement for a connection that was
+// disconnected, in the UI or by an interrupted destroy. Keeping it in state
+// lets the replacement delete the leftover record before creating a new one.
+func replaceIfDisconnected(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
 	}
-	if conn.Status == api.ConnectionDisconnected {
-		return nil, nil
+	var status types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("status"), &status)...)
+	if s := status.ValueString(); s != api.ConnectionDisconnected.String() && s != api.ConnectionDisconnecting.String() {
+		return
 	}
-	return conn, nil
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("status"), types.StringUnknown())...)
+	resp.RequiresReplace = append(resp.RequiresReplace, path.Root("status"))
 }
 
 // deleteConnection disconnects the connection, which removes ShieldSwarm's

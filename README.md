@@ -17,7 +17,15 @@ resource "shieldswarm_cloudflare_connection" "main" {
 }
 ```
 
-Updating the secret rotates the token in place on the next apply. Without a secrets manager, declare `variable "cloudflare_api_token" { type = string, ephemeral = true, sensitive = true }` and set `TF_VAR_cloudflare_api_token`.
+Updating the secret rotates the token in place on the next apply. Without a secrets manager, declare an ephemeral variable and set `TF_VAR_cloudflare_api_token`:
+
+```hcl
+variable "cloudflare_api_token" {
+  type      = string
+  ephemeral = true
+  sensitive = true
+}
+```
 
 [examples/cloudflare-token-automated](examples/cloudflare-token-automated) creates the token with `cloudflare_api_token` instead. Avoid it unless you accept that the runner needs a Cloudflare credential with API Tokens: Edit (effectively account admin) and that the token value is stored in plaintext in state.
 
@@ -50,7 +58,7 @@ Every SDK import lives in [`internal/api`](internal/api).
 | `SHIELDSWARM_ENDPOINT` | Local control plane origin that serves `ExchangeApiKey` |
 | `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a key for a service account with only Enforcement points: Write |
 | `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Two tokens (the second tests rotation) and a zone accepted by the stack |
-| `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_ROLE_ARN`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them |
+| `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them. The stack's AWS stub must accept the role `ShieldSwarmAWSWAF-{connection id}` in that account |
 
 The tests create, rename, rotate and destroy resources. They import each ShieldSwarm resource through an `import` block using the IDs the UI copies. Only the Cloudflare connection should plan a one-time token resend. The tests skip when a variable is missing.
 
