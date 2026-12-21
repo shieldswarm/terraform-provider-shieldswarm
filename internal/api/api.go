@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 
 	shieldswarm "github.com/shieldswarm/shieldswarm-go"
 	"github.com/shieldswarm/shieldswarm-go/integration"
@@ -126,8 +127,31 @@ func IsConflict(err error) bool { return hasCode(err, shieldswarm.ErrorCodeConfl
 // IsInvalidArgument reports a request the API will never accept.
 func IsInvalidArgument(err error) bool { return hasCode(err, shieldswarm.ErrorCodeInvalidArgument) }
 
-// IsPermissionDenied reports that the caller lacks a capability.
+// IsPermissionDenied covers both workspace and vendor denials.
 func IsPermissionDenied(err error) bool { return hasCode(err, shieldswarm.ErrorCodePermissionDenied) }
+
+// IsCapabilityDenied matches the regional authorizer's generic denial.
+// SDK v0.1.0 exposes the code and message but drops X-ShieldSwarm-Error.
+// Vendor denials share the code and already name the missing permission.
+func IsCapabilityDenied(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == shieldswarm.ErrorCodePermissionDenied &&
+		strings.EqualFold(strings.TrimSpace(e.Message), "permission denied")
+}
+
+// IsAWSRoleTrustFailure identifies the STS trust check that can fail while
+// IAM propagates a newly created role. Other AWS denials are terminal.
+func IsAWSRoleTrustFailure(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	if e.Code == shieldswarm.ErrorCodeUnknown {
+		return e.Message == "role cannot be assumed"
+	}
+	reason, _, _ := strings.Cut(e.Message, ";")
+	return e.Code == shieldswarm.ErrorCodePermissionDenied && reason == "AWS role trust verification failed"
+}
 
 // IsUnavailable reports a transient failure that is safe to retry with the
 // same idempotency key.

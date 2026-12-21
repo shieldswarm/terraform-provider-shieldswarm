@@ -106,7 +106,7 @@ func (r *awsWAFConnectionResource) Schema(ctx context.Context, _ resource.Schema
 			"tag_key":               schema.StringAttribute{Computed: true, Description: "With `tagged`, the tag key each eligible Web ACL must carry.", PlanModifiers: keep},
 			"tag_value":             schema.StringAttribute{Computed: true, Description: "With `tagged`, the tag value each eligible Web ACL must carry.", PlanModifiers: keep},
 			"status": schema.StringAttribute{
-				Computed: true, Description: "`pending` until verified, then `active`.",
+				Computed: true, Description: "Status at preparation or the last refresh. This can still be `pending` after the first apply. Use the verification resource's `status` for the result of that apply.",
 			},
 			"version": schema.Int64Attribute{Computed: true, Description: "Connection version, sent as the expected version on updates."},
 		},

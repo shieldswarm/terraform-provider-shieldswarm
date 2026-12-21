@@ -121,15 +121,19 @@ var (
 // retry repeats call while the API reports a transient failure. Every call
 // must carry the same idempotency key.
 func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
+	return retryWhen(ctx, retryInterval, api.IsUnavailable, call)
+}
+
+func retryWhen[T any](ctx context.Context, interval time.Duration, retryable func(error) bool, call func() (T, error)) (T, error) {
 	for {
 		v, err := call()
-		if err == nil || !api.IsUnavailable(err) {
+		if err == nil || !retryable(err) {
 			return v, err
 		}
 		select {
 		case <-ctx.Done():
 			return v, fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
-		case <-time.After(retryInterval):
+		case <-time.After(interval):
 		}
 	}
 }
@@ -153,7 +157,7 @@ const permissionHint = `The service account key is not allowed to do this. Grant
 
 func addAPIError(d *diag.Diagnostics, summary string, err error) {
 	detail := err.Error()
-	if api.IsPermissionDenied(err) {
+	if api.IsCapabilityDenied(err) {
 		detail += "\n\n" + permissionHint
 	}
 	d.AddError(summary, detail)

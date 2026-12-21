@@ -78,6 +78,24 @@ If the connection uses `permission_profile = "exact_arns"` with `alert_centre_en
 
 The plan must not replace or destroy anything. If it does, the configuration differs from what is in ShieldSwarm or AWS (for example `account_id`, `regions` or `permission_profile`); fix the configuration rather than applying a replacement, because replacing a connection removes ShieldSwarm's rules from its zones or Web ACLs.
 
-## The first apply resends the Cloudflare token
+## Review the first plan
+
+### IAM role trust policy
+
+A matching IAM role and its inline policies should import with no changes. Pass the external ID to the role module as shown in the complete example.
+
+```terraform
+external_id = nonsensitive(shieldswarm_aws_waf_connection.prod.external_id)
+```
+
+The provider marks `external_id` sensitive. Passing it directly to the module marks the whole trust policy sensitive, but an imported IAM role has no such marker. Terraform then proposes an in-place update even when the policy is identical.
+
+The example clears the marker only on the module input. [AWS treats the external ID as a role identifier](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_common-scenarios_third-party.html). Anyone who can read the role can see it. Terraform can also show it when displaying a trust policy change. The provider still redacts the connection attribute.
+
+If you previously applied the example with a sensitive policy, switching to this expression can produce a one-time change to remove the old marker. Check that Terraform says **The value is unchanged**. If the policy itself changes, verify the principal and external ID before applying.
+
+### Cloudflare token resend
 
 Terraform cannot read a Cloudflare connection's API token back, so after import it cannot tell whether `api_token` matches the stored one. The first apply after import sends the configured token once, as an in-place rotation. Zones stay protected throughout, and later applies send it only when it changes.
+
+After applying the reviewed imports, run `terraform plan -detailed-exitcode` again. Expect exit code 0 and no changes.

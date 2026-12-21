@@ -4,14 +4,17 @@ page_title: "shieldswarm_aws_waf_connection_verification Resource - shieldswarm"
 subcategory: ""
 description: |-
   Verifies the IAM role for a shieldswarm_aws_waf_connection and activates the connection. Reference connection_name from this resource in shieldswarm_enforcement_point so Web ACLs are added only after verification.
-  Destroying it only removes it from state; destroy the connection to disconnect AWS.
+  The provider retries the role trust check while IAM propagates a new role. The default create timeout is five minutes. If verification times out, check the trusted principal and external ID. An incorrect role ARN or a missing service account grant fails immediately.
+  Destroying this resource only removes it from state. Destroy the connection to disconnect AWS.
 ---
 
 # shieldswarm_aws_waf_connection_verification (Resource)
 
 Verifies the IAM role for a `shieldswarm_aws_waf_connection` and activates the connection. Reference `connection_name` from this resource in `shieldswarm_enforcement_point` so Web ACLs are added only after verification.
 
-Destroying it only removes it from state; destroy the connection to disconnect AWS.
+The provider retries the role trust check while IAM propagates a new role. The default create timeout is five minutes. If verification times out, check the trusted principal and external ID. An incorrect role ARN or a missing service account grant fails immediately.
+
+Destroying this resource only removes it from state. Destroy the connection to disconnect AWS.
 
 ## Example Usage
 

@@ -1,13 +1,18 @@
 package provider
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -253,9 +258,15 @@ resource "shieldswarm_enforcement_point" "checkout" {
 `, profile, arns, alertCentre)
 }
 
+const trustFailure = "AWS role trust verification failed; check the principal, external ID and account"
+
 func TestAWSWAFConnectionLifecycle(t *testing.T) {
 	fake := newFakeAPI()
-	fake.verifyFails = 2 // the new role is not assumable yet
+	fake.verifyErrors = []error{
+		&api.Error{Code: "permission_denied", Message: trustFailure, RequestID: "first-attempt"},
+		&api.Error{Code: "unknown", Message: "role cannot be assumed"},
+		api.UnavailableError(),
+	}
 	const conn = "shieldswarm_aws_waf_connection.prod"
 	unitTest(t, fake,
 		resource.TestStep{
@@ -274,8 +285,9 @@ func TestAWSWAFConnectionLifecycle(t *testing.T) {
 					if c.inputs["permission_profile"] != "tagged" || c.inputs["account_id"] != "123456789012" {
 						return fmt.Errorf("prepared with %v", c.inputs)
 					}
-					if n := len(fake.callsTo("CreateConnectorConnection")); n != 3 {
-						return fmt.Errorf("verification attempts = %d, want 3", n)
+					calls := fake.callsTo("CreateConnectorConnection")
+					if len(calls) != 4 || len(slices.Compact(calls)) != 1 {
+						return fmt.Errorf("want four verification attempts with the same idempotency key, got %v", calls)
 					}
 					return nil
 				},
@@ -481,6 +493,61 @@ resource "shieldswarm_aws_waf_connection_verification" "prod" {
 	)
 	if n := len(fake.callsTo("CreateConnectorConnection")); n != 1 {
 		t.Errorf("verification calls = %d, want only the one with the right role", n)
+	}
+}
+
+func TestAWSVerificationStopsOnCapabilityDenial(t *testing.T) {
+	fake := newFakeAPI()
+	fake.verifyErrors = []error{api.PermissionDeniedError()}
+	unitTest(t, fake, resource.TestStep{
+		Config: awsConfig("standard", "", false),
+		// The hint should immediately follow a single denial.
+		ExpectError: regexp.MustCompile(`\n\nshieldswarm:\s+permission_denied:\s+permission denied\s+The service account key`),
+	})
+}
+
+func TestAWSVerificationTimeoutPreservesLastError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+		defer cancel()
+		_, err := retryWhen(ctx, 5*time.Second, api.IsAWSRoleTrustFailure, func() (*api.Connection, error) {
+			return nil, &api.Error{Code: "permission_denied", Message: trustFailure, RequestID: "verify-request"}
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || strings.Count(err.Error(), "verify-request") != 1 {
+			t.Fatalf("want timeout with the last request ID once, got %v", err)
+		}
+	})
+}
+
+func TestAWSVerificationStopsOnVendorPermissionDenial(t *testing.T) {
+	fake := newFakeAPI()
+	fake.verifyErrors = []error{&api.Error{Code: "permission_denied", Message: "AWS WAF read access denied; check the role policy and selected scope"}}
+	unitTest(t, fake, resource.TestStep{
+		Config:      awsConfig("standard", "", false),
+		ExpectError: regexp.MustCompile(`permission_denied:\s+AWS WAF read access denied;[\s\S]*selected scope\s*$`),
+	})
+}
+
+func TestPermissionHintOnlyForServiceAccount(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		hint    bool
+	}{
+		{"permission denied", true},
+		{trustFailure, false},
+		{"the Cloudflare credential is missing the Zone WAF Write permission", false},
+		{"AWS denied access to the Web ACL", false},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			var diags diag.Diagnostics
+			cause := &api.Error{Code: "permission_denied", Message: tc.message, RequestID: "support-id"}
+			addAPIError(&diags, "Operation failed", fmt.Errorf("wrapped: %w", cause))
+			detail := diags[0].Detail()
+			if !strings.Contains(detail, tc.message) || !strings.Contains(detail, "support-id") ||
+				strings.Contains(detail, "Enforcement points: Write") != tc.hint {
+				t.Fatalf("unexpected diagnostic: %s", detail)
+			}
+		})
 	}
 }
 

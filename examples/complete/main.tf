@@ -66,8 +66,10 @@ resource "shieldswarm_aws_waf_connection" "prod" {
 module "shieldswarm_role" {
   source = "shieldswarm/waf-role/aws"
 
+  # IAM exposes the external ID in the trust policy. Keep its sensitivity
+  # marker off the policy so an unchanged role imports without an update.
   principal_arn      = shieldswarm_aws_waf_connection.prod.trusted_principal_arn
-  external_id        = shieldswarm_aws_waf_connection.prod.external_id
+  external_id        = nonsensitive(shieldswarm_aws_waf_connection.prod.external_id)
   connection_id      = shieldswarm_aws_waf_connection.prod.connection_id
   account_id         = data.aws_caller_identity.current.account_id
   regions            = [var.aws_region]

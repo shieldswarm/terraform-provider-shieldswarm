@@ -37,6 +37,11 @@ func TestConnectUsesTenantAndDataZoneFromExchange(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"code":"permission_denied","message":"permission denied"}`))
+		case "/shieldswarm.integration.v1.IntegrationService/CreateConnectorConnection":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Request-ID", "verify-role")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"permission_denied","message":"AWS role trust verification failed; check the principal, external ID and account"}`))
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
@@ -89,8 +94,17 @@ func TestConnectUsesTenantAndDataZoneFromExchange(t *testing.T) {
 
 	enabled := true
 	_, err = session.Integration.SetConnectorAlertCentre(t.Context(), SetAlertCentreParams{ConnectorID: ConnectorCloudflare, Name: name, ExpectedVersion: 4, Enabled: &enabled})
-	if !IsPermissionDenied(err) {
-		t.Fatalf("SetConnectorAlertCentre error = %v, want permission denied", err)
+	if !IsPermissionDenied(err) || !IsCapabilityDenied(err) || IsAWSRoleTrustFailure(err) {
+		t.Fatalf("SetConnectorAlertCentre error = %v, want a capability denial", err)
+	}
+
+	_, err = session.Integration.CreateConnectorConnection(t.Context(), CreateConnectionParams{
+		ConnectorID: ConnectorAWSWAF, AuthenticationMethodID: "assume-role",
+		Name: name, DisplayName: "test", IdempotencyKey: "terraform:verify:test",
+		FieldValues: []FieldValue{{FieldID: "role-arn", Value: []byte("arn:aws:iam::123456789012:role/test")}},
+	})
+	if !IsAWSRoleTrustFailure(err) || IsCapabilityDenied(err) || !strings.Contains(err.Error(), "verify-role") {
+		t.Fatalf("CreateConnectorConnection error = %v, want a role trust failure with its request ID", err)
 	}
 
 	_, err = Connect(t.Context(), Config{Endpoint: control.URL, Workspace: "workspaces/w", APIKey: "sk-wrong"})

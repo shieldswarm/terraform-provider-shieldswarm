@@ -52,7 +52,9 @@ Every SDK import lives in [`internal/api`](internal/api).
 | `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Two tokens (the second tests rotation) and a zone accepted by the stack |
 | `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_ROLE_ARN`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them |
 
-The tests create, rename, rotate and destroy, and import every resource through an `import` block using the IDs the UI copies; imports must plan no change, except the Cloudflare connection's one-time token resend. Tests skip when a variable is missing.
+The tests create, rename, rotate and destroy resources. They import each ShieldSwarm resource through an `import` block using the IDs the UI copies. Only the Cloudflare connection should plan a one-time token resend. The tests skip when a variable is missing.
+
+With the complete example, matching IAM roles and policies should import without an update. The example uses `nonsensitive()` only for the [external ID passed to the role module](docs/guides/import.md#iam-role-trust-policy), so the ID can appear in trust policy diffs. After the one-time Cloudflare resend, the next plan should be empty.
 
 ## Pending platform work
 

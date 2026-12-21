@@ -47,7 +47,9 @@ func (r *awsWAFConnectionVerificationResource) Schema(ctx context.Context, _ res
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Verifies the IAM role for a `shieldswarm_aws_waf_connection` and activates the connection. " +
 			"Reference `connection_name` from this resource in `shieldswarm_enforcement_point` so Web ACLs are added only after verification.\n\n" +
-			"Destroying it only removes it from state; destroy the connection to disconnect AWS.",
+			"The provider retries the role trust check while IAM propagates a new role. The default create timeout is five minutes. " +
+			"If verification times out, check the trusted principal and external ID. An incorrect role ARN or a missing service account grant fails immediately.\n\n" +
+			"Destroying this resource only removes it from state. Destroy the connection to disconnect AWS.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed: true, Description: "Connection UUID.",
@@ -107,24 +109,18 @@ func (r *awsWAFConnectionVerificationResource) Create(ctx context.Context, req r
 		return
 	}
 	digest := sha256.Sum256([]byte(role))
-	var lastErr error
-	err = waitFor(ctx, "AWS role verification", func() (bool, error) {
-		conn, lastErr = r.client.api.CreateConnectorConnection(ctx, api.CreateConnectionParams{
-			ConnectorID: api.ConnectorAWSWAF, AuthenticationMethodID: "assume-role",
-			Name: name, DisplayName: displayName,
-			FieldValues:    []api.FieldValue{{FieldID: "role-arn", Value: []byte(role)}},
-			IdempotencyKey: idempotencyKey("verify", id, hex.EncodeToString(digest[:8])),
-		})
-		if lastErr == nil || api.IsNotFound(lastErr) || api.IsInvalidArgument(lastErr) || api.IsPermissionDenied(lastErr) {
-			return true, lastErr
-		}
-		return false, nil
-	})
-	if err == nil {
-		err = lastErr
-	} else if lastErr != nil {
-		err = fmt.Errorf("%w: %v", err, lastErr)
+	params := api.CreateConnectionParams{
+		ConnectorID: api.ConnectorAWSWAF, AuthenticationMethodID: "assume-role",
+		Name: name, DisplayName: displayName,
+		FieldValues:    []api.FieldValue{{FieldID: "role-arn", Value: []byte(role)}},
+		IdempotencyKey: idempotencyKey("verify", id, hex.EncodeToString(digest[:8])),
 	}
+	retryable := func(err error) bool {
+		return api.IsUnavailable(err) || api.IsAWSRoleTrustFailure(err)
+	}
+	conn, err = retryWhen(ctx, pollInterval, retryable, func() (*api.Connection, error) {
+		return r.client.api.CreateConnectorConnection(ctx, params)
+	})
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "Cannot verify the AWS role", err)
 		return

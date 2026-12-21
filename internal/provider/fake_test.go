@@ -21,7 +21,7 @@ type fakeAPI struct {
 	replies       map[string]any  // idempotency key -> first reply
 	calls         []string        // "Method key"
 	failNext      map[string]int  // method -> transient failures to inject
-	verifyFails   int             // role verifications to reject, like a role IAM has not propagated yet
+	verifyErrors  []error         // consecutive AWS verification responses before success
 	denied        map[string]bool // methods the service account key may not call
 }
 
@@ -172,9 +172,10 @@ func (f *fakeAPI) CreateConnectorConnection(_ context.Context, p api.CreateConne
 		if len(p.FieldValues) != 1 || p.FieldValues[0].FieldID != "role-arn" || p.DisplayName != c.conn.DisplayName {
 			return nil, &api.Error{Code: "invalid_argument", Message: "bad verification"}
 		}
-		if f.verifyFails > 0 {
-			f.verifyFails--
-			return nil, &api.Error{Code: "unknown", Message: "role cannot be assumed"}
+		if len(f.verifyErrors) > 0 {
+			err := f.verifyErrors[0]
+			f.verifyErrors = f.verifyErrors[1:]
+			return nil, err
 		}
 		if c.conn.Status == api.ConnectionPending {
 			c.conn.Status, c.conn.Version, c.roleARN = api.ConnectionActive, c.conn.Version+1, string(p.FieldValues[0].Value)
