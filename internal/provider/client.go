@@ -45,6 +45,51 @@ func (c *client) parseConnectionName(name string) (uuid.UUID, error) {
 	return parseUUID(strings.TrimPrefix(name, prefix))
 }
 
+// importConnectionID accepts a connection UUID or its full resource name, as
+// the ShieldSwarm UI copies it.
+func (c *client) importConnectionID(id string) (uuid.UUID, error) {
+	if !strings.HasPrefix(id, "tenants/") {
+		return parseUUID(id)
+	}
+	parts := strings.Split(id, "/")
+	if len(parts) != 4 || parts[2] != "connectorConnections" {
+		return uuid.Nil, fmt.Errorf("%q is not a connection name; expected tenants/{tenant}/connectorConnections/{uuid} or the UUID", id)
+	}
+	if err := c.checkTenant(parts[1]); err != nil {
+		return uuid.Nil, err
+	}
+	return parseUUID(parts[3])
+}
+
+// importInstallationID accepts {connection_uuid}/{installation_uuid} or the
+// enforcement point's full resource name, as the ShieldSwarm UI copies it.
+func (c *client) importInstallationID(id string) (uuid.UUID, uuid.UUID, error) {
+	parts := strings.Split(id, "/")
+	switch {
+	case len(parts) == 2:
+	case len(parts) == 6 && parts[0] == "tenants" && parts[2] == "connectorConnections" && parts[4] == "connectorInstallations":
+		if err := c.checkTenant(parts[1]); err != nil {
+			return uuid.Nil, uuid.Nil, err
+		}
+		parts = []string{parts[3], parts[5]}
+	default:
+		return uuid.Nil, uuid.Nil, fmt.Errorf("%q is not an enforcement point; expected tenants/{tenant}/connectorConnections/{uuid}/connectorInstallations/{uuid} or {connection_uuid}/{installation_uuid}", id)
+	}
+	connID, err := parseUUID(parts[0])
+	if err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	instID, err := parseUUID(parts[1])
+	return connID, instID, err
+}
+
+func (c *client) checkTenant(tenant string) error {
+	if tenant != c.tenant {
+		return fmt.Errorf("the ID belongs to tenant %q, but the provider's workspace is tenant %q; check the provider's workspace", tenant, c.tenant)
+	}
+	return nil
+}
+
 func installationName(connection string, id uuid.UUID) string {
 	return connection + "/connectorInstallations/" + id.String()
 }

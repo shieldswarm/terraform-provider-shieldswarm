@@ -10,15 +10,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/tfversion"
 )
 
 // Acceptance tests run with TF_ACC=1 against a local stack (see README), and
 // refuse any endpoint that is not on this machine: they must never reach
-// production.
+// production. SHIELDSWARM_API_KEY must belong to a service account with only
+// the Enforcement points: Write capability, so the tests prove that is enough.
 //
 //	SHIELDSWARM_ENDPOINT, SHIELDSWARM_API_KEY, SHIELDSWARM_WORKSPACE
-//	SHIELDSWARM_ACC_CLOUDFLARE_TOKEN, SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID
+//	SHIELDSWARM_ACC_CLOUDFLARE_TOKEN, SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2 (rotation), SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID
 //	SHIELDSWARM_ACC_AWS_ACCOUNT_ID, SHIELDSWARM_ACC_AWS_ROLE_ARN, SHIELDSWARM_ACC_AWS_WEB_ACL_ARN (optional; AWS steps skip without them)
 func accPreCheck(t *testing.T, vars ...string) {
 	t.Helper()
@@ -45,12 +48,25 @@ func accTest(t *testing.T, steps ...resource.TestStep) {
 	})
 }
 
+// importNoChange imports address through an import block using the
+// resource name the ShieldSwarm UI copies, and fails unless the plan only
+// imports.
+func importNoChange(address, attr string) resource.TestStep {
+	return resource.TestStep{
+		ResourceName: address, ImportState: true, ImportStateKind: resource.ImportBlockWithID,
+		ImportStateIdFunc: func(s *terraform.State) (string, error) {
+			return s.RootModule().Resources[address].Primary.Attributes[attr], nil
+		},
+	}
+}
+
 func TestAccCloudflare(t *testing.T) {
-	accPreCheck(t, "SHIELDSWARM_ACC_CLOUDFLARE_TOKEN", "SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID")
+	accPreCheck(t, "SHIELDSWARM_ACC_CLOUDFLARE_TOKEN", "SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2", "SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID")
 	config := func(nickname string) string {
 		return fmt.Sprintf(`
 variable "token" {
   type      = string
+  ephemeral = true
   sensitive = true
 }
 
@@ -67,17 +83,35 @@ resource "shieldswarm_enforcement_point" "acc" {
 `, os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID"), nickname)
 	}
 	t.Setenv("TF_VAR_token", os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_TOKEN"))
+	const conn, point = "shieldswarm_cloudflare_connection.acc", "shieldswarm_enforcement_point.acc"
 	accTest(t,
 		resource.TestStep{
 			Config: config("acc-one"),
 			Check: resource.ComposeTestCheckFunc(
-				resource.TestCheckResourceAttr("shieldswarm_cloudflare_connection.acc", "status", "active"),
-				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "status", "active"),
+				resource.TestCheckResourceAttr(conn, "status", "active"),
+				resource.TestCheckResourceAttr(point, "status", "active"),
 			),
 		},
-		resource.TestStep{Config: config("acc-two"), Check: resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "nickname", "acc-two")},
-		resource.TestStep{ResourceName: "shieldswarm_cloudflare_connection.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
-		resource.TestStep{ResourceName: "shieldswarm_enforcement_point.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
+		resource.TestStep{Config: config("acc-two"), Check: resource.TestCheckResourceAttr(point, "nickname", "acc-two")},
+		// A new token rotates in place and leaves the zone installed.
+		resource.TestStep{
+			PreConfig: func() { os.Setenv("TF_VAR_token", os.Getenv("SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2")) },
+			Config:    config("acc-two"),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionUpdate),
+				plancheck.ExpectResourceAction(point, plancheck.ResourceActionNoop),
+			}},
+			Check: resource.TestCheckResourceAttr(point, "status", "active"),
+		},
+		importNoChange(point, "name"),
+		// The token cannot be read back, so the first apply after import resends it.
+		resource.TestStep{
+			ResourceName: conn, ImportState: true, ImportStateKind: resource.ImportBlockWithID, ExpectNonEmptyPlan: true,
+			ImportStateIdFunc: func(s *terraform.State) (string, error) {
+				return s.RootModule().Resources[conn].Primary.Attributes["name"], nil
+			},
+			ImportPlanChecks: resource.ImportPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(conn, plancheck.ResourceActionUpdate)}},
+		},
 	)
 }
 
@@ -109,6 +143,8 @@ resource "shieldswarm_enforcement_point" "acc" {
 				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.acc", "status", "active"),
 			),
 		},
-		resource.TestStep{ResourceName: "shieldswarm_enforcement_point.acc", ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"timeouts"}},
+		importNoChange("shieldswarm_aws_waf_connection.acc", "name"),
+		importNoChange("shieldswarm_aws_waf_connection_verification.acc", "id"),
+		importNoChange("shieldswarm_enforcement_point.acc", "name"),
 	)
 }

@@ -81,6 +81,7 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import by connection UUID. The next apply sends the configured api_token once.
-terraform import shieldswarm_cloudflare_connection.main 6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
+# Import by the Connection ID from the ShieldSwarm UI, or the connection UUID.
+# The next apply sends the configured api_token once.
+terraform import shieldswarm_cloudflare_connection.main tenants/org-acme/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b
 ```

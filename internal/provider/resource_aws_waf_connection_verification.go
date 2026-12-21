@@ -154,8 +154,7 @@ func (r *awsWAFConnectionVerificationResource) ModifyPlan(ctx context.Context, r
 		resp.Diagnostics.AddAttributeError(path.Root("connection_name"), "Invalid connection", err.Error())
 		return
 	}
-	// The account is only readable while the connection is pending. Read
-	// errors surface on apply; here they only mean the account is unchecked.
+	// Read errors surface on apply; here they only leave the account unchecked.
 	conn, _ := r.client.getConnection(ctx, api.ConnectorAWSWAF, name.ValueString())
 	if err := checkRoleARN(role.ValueString(), setupAccountID(conn), id); err != nil {
 		resp.Diagnostics.AddAttributeError(path.Root("role_arn"), "Unexpected role ARN", err.Error())
@@ -180,7 +179,7 @@ func checkRoleARN(role, accountID string, connectionID uuid.UUID) error {
 	return nil
 }
 
-// setupAccountID returns the AWS account of a pending connection, or "".
+// setupAccountID returns the AWS account from the connection's role setup, or "".
 func setupAccountID(conn *api.Connection) string {
 	if conn == nil || conn.RoleSetup == nil {
 		return ""
@@ -207,6 +206,9 @@ func (r *awsWAFConnectionVerificationResource) Read(ctx context.Context, req res
 		return
 	}
 	state.Status = types.StringValue(conn.Status.String())
+	if conn.RoleSetup != nil && conn.RoleSetup.RoleArn != "" {
+		state.RoleARN = types.StringValue(conn.RoleSetup.RoleArn)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
@@ -221,9 +223,9 @@ func (r *awsWAFConnectionVerificationResource) Delete(context.Context, resource.
 }
 
 func (r *awsWAFConnectionVerificationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	id, err := parseUUID(req.ID)
+	id, err := r.client.importConnectionID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Import a verification by its AWS WAF connection UUID: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Import a verification by its AWS WAF Connection ID or UUID: "+err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id.String())...)

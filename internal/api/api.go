@@ -1,15 +1,12 @@
 // Package api is the provider's only dependency on the ShieldSwarm Go SDK.
 //
-// The SDK is consumed today as github.com/shieldswarm/shieldswarm-go
-// through a replace directive. When the public mirror
-// github.com/shieldswarm/shieldswarm-go is published, change the two imports
-// below and go.mod; nothing else in the provider imports the SDK.
+// It depends on github.com/shieldswarm/shieldswarm-go; nothing else in the
+// provider imports the SDK.
 package api
 
 import (
 	"context"
 	"errors"
-	"iter"
 
 	shieldswarm "github.com/shieldswarm/shieldswarm-go"
 	"github.com/shieldswarm/shieldswarm-go/integration"
@@ -22,31 +19,31 @@ const (
 )
 
 type (
-	Connection                  = integration.ConnectorConnection
-	ConnectionStatus            = integration.ConnectorConnectionStatus
-	RoleSetup                   = integration.ConnectorRoleSetup
-	Installation                = integration.ConnectorInstallation
-	InstallationStatus          = integration.ConnectorInstallationStatus
-	InstallationInput           = integration.ConnectorInstallationInput
-	InstallationResult          = integration.ConnectorInstallationResult
-	InstallationFailure         = integration.ConnectorInstallationFailure
-	FieldValue                  = integration.ConnectorFieldValue
-	SetupFieldValue             = integration.ConnectorSetupFieldValue
-	SetupSection                = integration.ConnectorSetupSection
-	SetupValue                  = integration.ConnectorSetupValue
-	EnforcementPoint            = integration.EnforcementPoint
-	PrepareConnectionParams     = integration.PrepareConnectorConnectionParams
-	CreateConnectionParams      = integration.CreateConnectorConnectionParams
-	GetConnectionParams         = integration.GetConnectorConnectionParams
-	SetAlertCentreParams        = integration.SetConnectorAlertCentreParams
-	DisconnectConnectionParams  = integration.DisconnectConnectorConnectionParams
-	DeleteConnectionParams      = integration.DeleteConnectorConnectionParams
-	CreateInstallationsParams   = integration.CreateConnectorInstallationsParams
-	GetInstallationParams       = integration.GetConnectorInstallationParams
-	RemoveInstallationParams    = integration.RemoveConnectorInstallationParams
-	SetNicknameParams           = integration.SetEnforcementPointNicknameParams
-	ListEnforcementPointsParams = integration.ListEnforcementPointsParams
-	Error                       = shieldswarm.Error
+	Connection                 = integration.ConnectorConnection
+	ConnectionStatus           = integration.ConnectorConnectionStatus
+	RoleSetup                  = integration.ConnectorRoleSetup
+	Installation               = integration.ConnectorInstallation
+	InstallationStatus         = integration.ConnectorInstallationStatus
+	InstallationInput          = integration.ConnectorInstallationInput
+	InstallationResult         = integration.ConnectorInstallationResult
+	InstallationFailure        = integration.ConnectorInstallationFailure
+	FieldValue                 = integration.ConnectorFieldValue
+	SetupFieldValue            = integration.ConnectorSetupFieldValue
+	SetupSection               = integration.ConnectorSetupSection
+	SetupValue                 = integration.ConnectorSetupValue
+	EnforcementPoint           = integration.EnforcementPoint
+	PrepareConnectionParams    = integration.PrepareConnectorConnectionParams
+	CreateConnectionParams     = integration.CreateConnectorConnectionParams
+	GetConnectionParams        = integration.GetConnectorConnectionParams
+	SetAlertCentreParams       = integration.SetConnectorAlertCentreParams
+	DisconnectConnectionParams = integration.DisconnectConnectorConnectionParams
+	DeleteConnectionParams     = integration.DeleteConnectorConnectionParams
+	CreateInstallationsParams  = integration.CreateConnectorInstallationsParams
+	GetInstallationParams      = integration.GetConnectorInstallationParams
+	RemoveInstallationParams   = integration.RemoveConnectorInstallationParams
+	SetNicknameParams          = integration.SetEnforcementPointNicknameParams
+	RotateCredentialParams     = integration.RotateConnectorCredentialParams
+	Error                      = shieldswarm.Error
 )
 
 const (
@@ -66,19 +63,8 @@ const (
 	FailureUnspecified = integration.ConnectorInstallationFailureUnspecified
 )
 
-// RotateCredentialParams mirrors the ENG-703 request:
-// RotateConnectorCredential(connector_id, name, expected_version,
-// idempotency_key, repeated ConnectorFieldValue values).
-type RotateCredentialParams struct {
-	ConnectorID     string
-	Name            string
-	ExpectedVersion int64
-	IdempotencyKey  string
-	Values          []FieldValue
-}
-
-// Integration is the subset of the integration service the provider calls.
-// *integration.Service satisfies it apart from RotateConnectorCredential.
+// Integration is the subset of the integration service the provider calls;
+// *integration.Service satisfies it.
 type Integration interface {
 	PrepareConnectorConnection(context.Context, PrepareConnectionParams) (*Connection, error)
 	CreateConnectorConnection(context.Context, CreateConnectionParams) (*Connection, error)
@@ -90,7 +76,6 @@ type Integration interface {
 	GetConnectorInstallation(context.Context, GetInstallationParams) (*Installation, error)
 	RemoveConnectorInstallation(context.Context, RemoveInstallationParams) (*Installation, error)
 	SetEnforcementPointNickname(context.Context, SetNicknameParams) (*EnforcementPoint, error)
-	ListEnforcementPoints(context.Context, ListEnforcementPointsParams) iter.Seq2[EnforcementPoint, error]
 	RotateConnectorCredential(context.Context, RotateCredentialParams) (*Connection, error)
 }
 
@@ -129,18 +114,7 @@ func Connect(ctx context.Context, cfg Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Session{Tenant: tenant, Integration: service{client.Integration}}, nil
-}
-
-type service struct{ *integration.Service }
-
-// ErrRotationUnsupported is returned until the SDK exposes ENG-703.
-var ErrRotationUnsupported = errors.New("this ShieldSwarm API does not support RotateConnectorCredential yet (ENG-703); replace the connection to change its token")
-
-// RotateConnectorCredential is wired to the ENG-703 RPC name. Replace the body
-// with s.Service.RotateConnectorCredential once the SDK is regenerated.
-func (s service) RotateConnectorCredential(context.Context, RotateCredentialParams) (*Connection, error) {
-	return nil, ErrRotationUnsupported
+	return &Session{Tenant: tenant, Integration: client.Integration}, nil
 }
 
 // IsNotFound reports whether err is the API's not-found error.
@@ -152,10 +126,8 @@ func IsConflict(err error) bool { return hasCode(err, shieldswarm.ErrorCodeConfl
 // IsInvalidArgument reports a request the API will never accept.
 func IsInvalidArgument(err error) bool { return hasCode(err, shieldswarm.ErrorCodeInvalidArgument) }
 
-// IsPermissionDenied reports that the caller lacks a capability. The SDK adds
-// ErrorCodePermissionDenied in its next release; until then the code is
-// matched as a string, which works with both.
-func IsPermissionDenied(err error) bool { return hasCode(err, "permission_denied") }
+// IsPermissionDenied reports that the caller lacks a capability.
+func IsPermissionDenied(err error) bool { return hasCode(err, shieldswarm.ErrorCodePermissionDenied) }
 
 // IsUnavailable reports a transient failure that is safe to retry with the
 // same idempotency key.
@@ -168,6 +140,11 @@ func hasCode(err error, code shieldswarm.ErrorCode) bool {
 
 // NotFoundError builds the error the API returns for missing resources. Fakes use it.
 func NotFoundError() error { return &Error{Code: shieldswarm.ErrorCodeNotFound, Message: "not found"} }
+
+// PermissionDeniedError builds the error for a missing capability. Fakes use it.
+func PermissionDeniedError() error {
+	return &Error{Code: shieldswarm.ErrorCodePermissionDenied, Message: "permission denied"}
+}
 
 // ConflictError builds a conflict error. Fakes use it.
 func ConflictError(msg string) error {

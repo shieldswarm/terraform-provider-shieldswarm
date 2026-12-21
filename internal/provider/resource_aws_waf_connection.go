@@ -254,12 +254,12 @@ func (r *awsWAFConnectionResource) Delete(ctx context.Context, req resource.Dele
 	}
 }
 
-// ImportState takes the connection UUID. A pending connection reports its
-// setup; an active one does not, so state takes those arguments from config.
+// ImportState takes the connection UUID or name. Read then fills every
+// argument and the role setup from the connection.
 func (r *awsWAFConnectionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	id, err := parseUUID(req.ID)
+	id, err := r.client.importConnectionID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Import an AWS WAF connection by its UUID: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Import an AWS WAF connection by its Connection ID or UUID: "+err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id.String())...)
@@ -267,8 +267,7 @@ func (r *awsWAFConnectionResource) ImportState(ctx context.Context, req resource
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), r.client.connectionName(id))...)
 }
 
-// apply copies the connection into the model. Setup values are only returned
-// while the connection is pending, so later reads keep what state has.
+// apply copies the connection into the model, including its role setup.
 func (m *awsWAFConnectionModel) apply(conn *api.Connection) (d diagDiagnostics) {
 	m.DisplayName = types.StringValue(conn.DisplayName)
 	m.AlertCentreEnabled = alertCentre(conn)

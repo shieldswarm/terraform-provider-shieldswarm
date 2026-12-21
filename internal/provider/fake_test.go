@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"iter"
 	"strings"
 	"sync"
 
@@ -31,6 +30,7 @@ type fakeConnection struct {
 	conn        api.Connection
 	inputs      map[string]any
 	token       string
+	roleARN     string
 	generations int
 	reads       int
 }
@@ -53,7 +53,7 @@ func (f *fakeAPI) connect(context.Context, api.Config) (*api.Session, error) {
 func (f *fakeAPI) record(method, key string) error {
 	f.calls = append(f.calls, strings.TrimSpace(method+" "+key))
 	if f.denied[method] {
-		return &api.Error{Code: "permission_denied", Message: "permission denied"}
+		return api.PermissionDeniedError()
 	}
 	if f.failNext[method] > 0 {
 		f.failNext[method]--
@@ -126,16 +126,18 @@ func (f *fakeAPI) PrepareConnectorConnection(_ context.Context, p api.PrepareCon
 	return cp(*out), nil
 }
 
-// view returns what GetConnectorConnection shows: setup only while pending.
+// view returns what GetConnectorConnection shows: the role setup while the
+// connection is pending or active, with the verified role once active.
 func (f *fakeAPI) view(c *fakeConnection) *api.Connection {
 	out := c.conn
-	if c.connector == api.ConnectorAWSWAF && c.conn.Status == api.ConnectionPending {
+	if c.connector == api.ConnectorAWSWAF && (c.conn.Status == api.ConnectionPending || c.conn.Status == api.ConnectionActive) {
 		id := c.conn.Name[strings.LastIndex(c.conn.Name, "/")+1:]
 		setup := &api.RoleSetup{TrustedPrincipalArn: "arn:aws:iam::999999999999:role/shieldswarm", ExternalID: "ext-" + id}
 		if c.inputs["permission_profile"] == "tagged" {
 			setup.TagKey, setup.TagValue = "shieldswarm:connection", id
 		}
 		inputs, _ := json.Marshal(c.inputs)
+		setup.RoleArn = c.roleARN
 		setup.Instructions = []api.SetupSection{{Title: "Manual / Terraform instructions", Values: []api.SetupValue{{Label: "Terraform inputs", Value: string(inputs)}}}}
 		out.RoleSetup = setup
 	}
@@ -175,7 +177,7 @@ func (f *fakeAPI) CreateConnectorConnection(_ context.Context, p api.CreateConne
 			return nil, &api.Error{Code: "unknown", Message: "role cannot be assumed"}
 		}
 		if c.conn.Status == api.ConnectionPending {
-			c.conn.Status, c.conn.Version = api.ConnectionActive, c.conn.Version+1
+			c.conn.Status, c.conn.Version, c.roleARN = api.ConnectionActive, c.conn.Version+1, string(p.FieldValues[0].Value)
 		}
 		out = f.view(c)
 	default:
@@ -295,7 +297,9 @@ func (f *fakeAPI) GetConnectorInstallation(_ context.Context, p api.GetInstallat
 	case i.inst.Status == api.InstallationRemoving && i.reads > 1:
 		i.inst.Status, i.inst.Version = api.InstallationRemoved, i.inst.Version+1
 	}
-	return cp(i.inst), nil
+	out := i.inst
+	out.Nickname = cp(i.nickname)
+	return &out, nil
 }
 
 func (f *fakeAPI) RemoveConnectorInstallation(_ context.Context, p api.RemoveInstallationParams) (*api.Installation, error) {
@@ -326,24 +330,6 @@ func (f *fakeAPI) SetEnforcementPointNickname(_ context.Context, p api.SetNickna
 	}
 	i.nickname = p.Nickname
 	return &api.EnforcementPoint{Name: p.Name, Nickname: &i.nickname}, nil
-}
-
-func (f *fakeAPI) ListEnforcementPoints(context.Context, api.ListEnforcementPointsParams) iter.Seq2[api.EnforcementPoint, error] {
-	f.mu.Lock()
-	var points []api.EnforcementPoint
-	for _, i := range f.installations {
-		if i.inst.Status != api.InstallationRemoved {
-			points = append(points, api.EnforcementPoint{Name: i.inst.Name, ResourceID: i.inst.ResourceID, Nickname: cp(i.nickname)})
-		}
-	}
-	f.mu.Unlock()
-	return func(yield func(api.EnforcementPoint, error) bool) {
-		for _, p := range points {
-			if !yield(p, nil) {
-				return
-			}
-		}
-	}
 }
 
 func (f *fakeAPI) RotateConnectorCredential(_ context.Context, p api.RotateCredentialParams) (*api.Connection, error) {

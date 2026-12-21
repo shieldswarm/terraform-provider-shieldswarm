@@ -184,34 +184,15 @@ func (r *enforcementPointResource) read(ctx context.Context, m *enforcementPoint
 		addAPIError(&d, "Cannot read enforcement point", err)
 		return d
 	}
-	nickname, err := r.client.nickname(ctx, name)
-	if err != nil {
-		addAPIError(&d, "Cannot read enforcement point nickname", err)
-		return d
-	}
 	m.ResourceID = types.StringValue(inst.ResourceID)
 	m.DisplayName = types.StringValue(inst.DisplayName)
 	m.Status = types.StringValue(inst.Status.String())
 	m.Health = types.StringValue(inst.Health)
-	m.Nickname = nickname
-	return nil
-}
-
-// nickname finds the installation in ListEnforcementPoints, the only read
-// that returns nicknames.
-func (c *client) nickname(ctx context.Context, name string) (types.String, error) {
-	for point, err := range c.api.ListEnforcementPoints(ctx, api.ListEnforcementPointsParams{}) {
-		if err != nil {
-			return types.StringNull(), err
-		}
-		if point.Name == name {
-			if point.Nickname == nil || *point.Nickname == "" {
-				return types.StringNull(), nil
-			}
-			return types.StringValue(*point.Nickname), nil
-		}
+	m.Nickname = types.StringNull()
+	if inst.Nickname != nil && *inst.Nickname != "" {
+		m.Nickname = types.StringValue(*inst.Nickname)
 	}
-	return types.StringNull(), nil
+	return nil
 }
 
 func (r *enforcementPointResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -288,13 +269,12 @@ func (r *enforcementPointResource) Delete(ctx context.Context, req resource.Dele
 	}
 }
 
-// ImportState takes `{connection_uuid}/{installation_uuid}`.
+// ImportState takes the Point ID the ShieldSwarm UI copies, or
+// `{connection_uuid}/{installation_uuid}`.
 func (r *enforcementPointResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	connPart, instPart, ok := strings.Cut(req.ID, "/")
-	connID, err1 := parseUUID(connPart)
-	instID, err2 := parseUUID(instPart)
-	if !ok || err1 != nil || err2 != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Import an enforcement point as {connection_uuid}/{installation_uuid}.")
+	connID, instID, err := r.client.importInstallationID(req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid import ID", err.Error())
 		return
 	}
 	connection := r.client.connectionName(connID)
@@ -315,7 +295,7 @@ func (r *enforcementPointResource) ImportState(ctx context.Context, req resource
 		resp.Diagnostics.AddError("Cannot import enforcement point", name+" does not exist")
 		return
 	}
-	for attr, v := range map[string]string{"id": req.ID, "name": name, "connection_name": connection, "connector": connector, "installation_id": instID.String()} {
+	for attr, v := range map[string]string{"id": connID.String() + "/" + instID.String(), "name": name, "connection_name": connection, "connector": connector, "installation_id": instID.String()} {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(attr), v)...)
 	}
 }

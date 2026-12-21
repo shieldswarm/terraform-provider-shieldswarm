@@ -59,6 +59,12 @@ func unitTest(t *testing.T, fake *fakeAPI, steps ...resource.TestStep) {
 	})
 }
 
+func attrFunc(address, attr string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		return s.RootModule().Resources[address].Primary.Attributes[attr], nil
+	}
+}
+
 func cloudflareConfig(token string, alertCentre bool) string {
 	return providerBlock + fmt.Sprintf(`
 resource "shieldswarm_cloudflare_connection" "main" {
@@ -154,6 +160,29 @@ func TestCloudflareConnectionLifecycle(t *testing.T) {
 		resource.TestStep{
 			ResourceName: "shieldswarm_enforcement_point.www", ImportState: true, ImportStateVerify: true,
 			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
+		// The Point ID the UI copies imports with no change.
+		resource.TestStep{
+			ResourceName: "shieldswarm_enforcement_point.www", ImportState: true, ImportStateKind: resource.ImportBlockWithID,
+			ImportStateIdFunc: attrFunc("shieldswarm_enforcement_point.www", "name"),
+		},
+		// After import the token is resent once, as an in-place update.
+		resource.TestStep{
+			ResourceName: "shieldswarm_cloudflare_connection.main", ImportState: true, ImportStateKind: resource.ImportBlockWithID,
+			ImportStateIdFunc: attrFunc("shieldswarm_cloudflare_connection.main", "name"), ExpectNonEmptyPlan: true,
+			ImportPlanChecks: resource.ImportPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction("shieldswarm_cloudflare_connection.main", plancheck.ResourceActionUpdate),
+			}},
+		},
+		resource.TestStep{
+			ResourceName: "shieldswarm_enforcement_point.www", ImportState: true,
+			ImportStateId: "tenants/other/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b/connectorInstallations/0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b",
+			ExpectError:   regexp.MustCompile(`tenant "other", but the provider's workspace is\s+tenant\s+"acme"`),
+		},
+		resource.TestStep{
+			ResourceName: "shieldswarm_cloudflare_connection.main", ImportState: true,
+			ImportStateId: "tenants/other/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+			ExpectError:   regexp.MustCompile(`tenant "other", but the provider's workspace is\s+tenant\s+"acme"`),
 		},
 		// Clearing the nickname restores the provider's name in place.
 		resource.TestStep{
@@ -273,8 +302,8 @@ func TestAWSWAFConnectionLifecycle(t *testing.T) {
 	)
 }
 
-// An imported active connection reports no setup, so its arguments come from
-// config without planning a replacement; a real change still replaces it.
+// An imported active connection reads back its arguments, role setup and
+// verified role, so import plans no change; a real change still replaces it.
 func TestAWSWAFConnectionImportWhenActive(t *testing.T) {
 	fake := newFakeAPI()
 	id := "4f0d7c4e-1b2a-4c3d-8e9f-0a1b2c3d4e5f"
@@ -297,16 +326,31 @@ func TestAWSWAFConnectionImportWhenActive(t *testing.T) {
 	config := awsConfig("tagged", "", false)
 	config = config[:strings.Index(config, `resource "shieldswarm_enforcement_point"`)]
 	unitTest(t, fake,
-		resource.TestStep{Config: config, ResourceName: conn, ImportState: true, ImportStateId: id, ImportStatePersist: true},
-		resource.TestStep{Config: config, ResourceName: verification, ImportState: true, ImportStateId: id, ImportStatePersist: true},
+		// import blocks with the Connection ID the UI copies and with the bare
+		// UUID: everything is read back, so the plan only imports.
 		resource.TestStep{
-			Config: config,
+			Config: config + `
+import {
+  to = shieldswarm_aws_waf_connection.prod
+  id = "` + name + `"
+}
+
+import {
+  to = shieldswarm_aws_waf_connection_verification.prod
+  id = "` + id + `"
+}
+`,
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
-				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionUpdate),
-				plancheck.ExpectResourceAction(verification, plancheck.ResourceActionUpdate),
+				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionNoop),
+				plancheck.ExpectResourceAction(verification, plancheck.ResourceActionNoop),
 			}},
 			Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckResourceAttr(conn, "account_id", "123456789012"),
+				resource.TestCheckResourceAttr(conn, "permission_profile", "tagged"),
+				resource.TestCheckResourceAttr(conn, "regions.#", "2"),
+				resource.TestCheckResourceAttr(conn, "trusted_principal_arn", "arn:aws:iam::999999999999:role/shieldswarm"),
+				resource.TestCheckResourceAttr(conn, "external_id", "ext-"+id),
+				resource.TestCheckResourceAttr(conn, "tag_value", id),
 				resource.TestCheckResourceAttr(conn, "status", "active"),
 				resource.TestCheckResourceAttr(verification, "role_arn", "arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-"+id),
 			),

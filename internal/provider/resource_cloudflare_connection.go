@@ -251,9 +251,9 @@ func (r *cloudflareConnectionResource) Delete(ctx context.Context, req resource.
 // ImportState takes the connection UUID. The next apply sends the configured
 // api_token once, because the provider cannot tell whether it matches.
 func (r *cloudflareConnectionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	id, err := parseUUID(req.ID)
+	id, err := r.client.importConnectionID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Import a Cloudflare connection by its UUID: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Import a Cloudflare connection by its Connection ID or UUID: "+err.Error())
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id.String())...)

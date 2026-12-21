@@ -49,19 +49,14 @@ Every SDK import lives in [`internal/api`](internal/api).
 | --- | --- |
 | `SHIELDSWARM_ENDPOINT` | Local control plane origin that serves `ExchangeApiKey` |
 | `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a key for a service account with only Enforcement points: Write |
-| `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Token and zone accepted by the stack's Cloudflare stub |
+| `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Two tokens (the second tests rotation) and a zone accepted by the stack |
 | `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_ROLE_ARN`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them |
 
-Tests skip when a variable is missing.
+The tests create, rename, rotate and destroy, and import every resource through an `import` block using the IDs the UI copies; imports must plan no change, except the Cloudflare connection's one-time token resend. Tests skip when a variable is missing.
 
 ## Pending platform work
 
-| Dependency | Effect until it lands |
-| --- | --- |
-| ENG-701, ENG-702: service account keys on connector RPCs | The API rejects every call from the provider; acceptance tests cannot pass. |
-| ENG-703: `RotateConnectorCredential` | Changing `api_token` fails with a clear error; [`internal/api`](internal/api/api.go) has the stub to replace. |
-| ENG-704: tagged `shieldswarm-go` release | `go.mod` pins a pseudo-version of branch `eng-704-initial-sdk`; move to the first tag. |
-| ENG-705: `shieldswarm/waf-role/aws` | The complete example's `module` source does not resolve yet. |
+The provider needs platform 0.115.0 or later: service account keys on connector RPCs (ENG-701/702), `RotateConnectorCredential` (ENG-703), nicknames on installations and role setup on active AWS connections. The complete example's `shieldswarm/waf-role/aws` module is published by ENG-705.
 
 ## Release
 

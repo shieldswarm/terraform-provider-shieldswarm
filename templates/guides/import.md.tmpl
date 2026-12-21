@@ -10,31 +10,43 @@ Every ShieldSwarm resource can be imported, so connections and enforcement point
 
 ## Find the IDs
 
+In ShieldSwarm, open **Enforcement points** and select a point. Its detail sheet has copyable **Point ID** and **Connection ID** fields, which hold full resource names:
+
+- Point ID: `tenants/{tenant}/connectorConnections/{connection_uuid}/connectorInstallations/{installation_uuid}`
+- Connection ID: `tenants/{tenant}/connectorConnections/{connection_uuid}`
+
+Every ShieldSwarm resource imports either that full name or its UUID form:
+
 | Resource | Import ID |
 | --- | --- |
-| `shieldswarm_cloudflare_connection` | Connection UUID |
-| `shieldswarm_aws_waf_connection` | Connection UUID |
-| `shieldswarm_aws_waf_connection_verification` | The same AWS connection UUID |
-| `shieldswarm_enforcement_point` | `{connection_uuid}/{installation_uuid}` |
+| `shieldswarm_cloudflare_connection` | Connection ID, or the connection UUID |
+| `shieldswarm_aws_waf_connection` | Connection ID, or the connection UUID |
+| `shieldswarm_aws_waf_connection_verification` | The same AWS Connection ID or UUID |
+| `shieldswarm_enforcement_point` | Point ID, or `{connection_uuid}/{installation_uuid}` |
 | `module.<name>.aws_iam_role.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}` |
 | `module.<name>.aws_iam_role_policy.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}:ShieldSwarmAWSWAF` |
 
-A connection UUID is the last segment of its resource name, `tenants/{tenant}/connectorConnections/{uuid}`, and an enforcement point's name adds `/connectorInstallations/{uuid}`. The AWS connection UUID is also the suffix of the IAM role name in your account.
+A name from another workspace's tenant is rejected, so check the provider's `workspace` if an import fails that way.
+
+Only connections that have enforcement points appear in that sheet. For an AWS connection without any, the connection UUID is the suffix of its IAM role, `ShieldSwarmAWSWAF-{connection_uuid}`, in your AWS account. A Cloudflare connection without enforcement points has no ID shown anywhere in ShieldSwarm; add a zone to it in the UI first, or replace it with a new connection created by Terraform.
 
 ## Write the import blocks
 
 Add the resources to your configuration as in the complete example on the provider page, then add `import` blocks (Terraform 1.5 or later) and run `terraform plan`:
 
 ```terraform
+# Connection ID and Point ID, as copied from the ShieldSwarm UI.
 import {
   to = shieldswarm_cloudflare_connection.main
-  id = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+  id = "tenants/org-acme/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
 }
 
 import {
   to = shieldswarm_enforcement_point.www
-  id = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b/0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b"
+  id = "tenants/org-acme/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b/connectorInstallations/0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b"
 }
+
+# The UUID forms work too.
 
 import {
   to = shieldswarm_aws_waf_connection.prod

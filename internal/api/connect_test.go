@@ -4,12 +4,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 func jwt(tenant string, n int32) string {
@@ -20,11 +23,25 @@ func jwt(tenant string, n int32) string {
 func TestConnectUsesTenantAndDataZoneFromExchange(t *testing.T) {
 	var issued atomic.Int32
 	var dataZoneAuth atomic.Value
+	var rotated atomic.Value
 	dataZone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		dataZoneAuth.Store(r.Header.Get("Authorization"))
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = w.Write([]byte(`{"code":"not_found","message":"connection not found"}`))
+		switch r.URL.Path {
+		case "/shieldswarm.integration.v1.IntegrationService/RotateConnectorCredential":
+			body, _ := io.ReadAll(r.Body)
+			req := decodeRotate(t, body)
+			rotated.Store(req)
+			w.Header().Set("Content-Type", "application/proto")
+			_, _ = w.Write(encodeConnection(req.name, req.expectedVersion+1))
+		case "/shieldswarm.integration.v1.IntegrationService/SetConnectorAlertCentre":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"permission_denied","message":"permission denied"}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":"not_found","message":"connection not found"}`))
+		}
 	}))
 	defer dataZone.Close()
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,12 +71,96 @@ func TestConnectUsesTenantAndDataZoneFromExchange(t *testing.T) {
 	if got := dataZoneAuth.Load(); got != "Bearer "+jwt("org-acme", 1) || issued.Load() != 1 {
 		t.Fatalf("Data Zone Authorization = %v after %d exchanges", got, issued.Load())
 	}
-	if _, err := session.Integration.RotateConnectorCredential(t.Context(), RotateCredentialParams{}); !errors.Is(err, ErrRotationUnsupported) {
-		t.Fatalf("RotateConnectorCredential = %v", err)
+
+	// Rotation reaches the Data Zone's RotateConnectorCredential RPC with
+	// every field the provider sets.
+	name := "tenants/org-acme/connectorConnections/6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b"
+	conn, err := session.Integration.RotateConnectorCredential(t.Context(), RotateCredentialParams{
+		ConnectorID: ConnectorCloudflare, Name: name, ExpectedVersion: 3, IdempotencyKey: "terraform:rotate:x:3",
+		Values: []FieldValue{{FieldID: "api-token", Value: []byte("new-token")}},
+	})
+	if err != nil || conn.Name != name || conn.Version != 4 || conn.Status != ConnectionActive {
+		t.Fatalf("RotateConnectorCredential = %+v, %v", conn, err)
+	}
+	want := rotateRequest{connectorID: ConnectorCloudflare, name: name, expectedVersion: 3, idempotencyKey: "terraform:rotate:x:3", fieldID: "api-token", value: "new-token"}
+	if got := rotated.Load(); got != want {
+		t.Fatalf("server received %+v, want %+v", got, want)
+	}
+
+	enabled := true
+	_, err = session.Integration.SetConnectorAlertCentre(t.Context(), SetAlertCentreParams{ConnectorID: ConnectorCloudflare, Name: name, ExpectedVersion: 4, Enabled: &enabled})
+	if !IsPermissionDenied(err) {
+		t.Fatalf("SetConnectorAlertCentre error = %v, want permission denied", err)
 	}
 
 	_, err = Connect(t.Context(), Config{Endpoint: control.URL, Workspace: "workspaces/w", APIKey: "sk-wrong"})
 	if !errors.Is(err, ErrKeyRejected) || strings.Contains(err.Error(), "sk-wrong") {
 		t.Fatalf("rejected key error = %v", err)
 	}
+}
+
+type rotateRequest struct {
+	connectorID, name, idempotencyKey, fieldID, value string
+	expectedVersion                                   int64
+}
+
+// decodeRotate reads RotateConnectorCredentialRequest by field number; the
+// SDK's generated messages are internal to it.
+func decodeRotate(t *testing.T, b []byte) rotateRequest {
+	var r rotateRequest
+	for len(b) > 0 {
+		num, typ, n := protowire.ConsumeTag(b)
+		b = b[n:]
+		switch {
+		case typ == protowire.VarintType:
+			v, n := protowire.ConsumeVarint(b)
+			b = b[n:]
+			if num == 3 {
+				r.expectedVersion = int64(v)
+			}
+		case typ == protowire.BytesType:
+			v, n := protowire.ConsumeBytes(b)
+			b = b[n:]
+			switch num {
+			case 1:
+				r.connectorID = string(v)
+			case 2:
+				r.name = string(v)
+			case 4:
+				r.idempotencyKey = string(v)
+			case 5:
+				for len(v) > 0 {
+					fnum, _, fn := protowire.ConsumeTag(v)
+					fv, vn := protowire.ConsumeBytes(v[fn:])
+					v = v[fn+vn:]
+					if fnum == 1 {
+						r.fieldID = string(fv)
+					} else {
+						r.value = string(fv)
+					}
+				}
+			}
+		default:
+			t.Fatalf("unexpected wire type %v for field %d", typ, num)
+		}
+	}
+	return r
+}
+
+// encodeConnection builds RotateConnectorCredentialResponse{connection}.
+func encodeConnection(name string, version int64) []byte {
+	var c []byte
+	c = protowire.AppendTag(c, 1, protowire.BytesType)
+	c = protowire.AppendString(c, name)
+	c = protowire.AppendTag(c, 2, protowire.BytesType)
+	c = protowire.AppendString(c, "Cloudflare")
+	c = protowire.AppendTag(c, 3, protowire.BytesType)
+	c = protowire.AppendString(c, "api-token")
+	c = protowire.AppendTag(c, 4, protowire.VarintType)
+	c = protowire.AppendVarint(c, 2) // active
+	c = protowire.AppendTag(c, 5, protowire.VarintType)
+	c = protowire.AppendVarint(c, uint64(version))
+	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.BytesType)
+	return protowire.AppendBytes(out, c)
 }
