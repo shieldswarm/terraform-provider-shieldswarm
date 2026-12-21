@@ -1,6 +1,6 @@
 # terraform-provider-shieldswarm
 
-Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. Version 0.1 connects Cloudflare WAF and AWS WAF and chooses which zones and Web ACLs ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
+Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. Version 0.1 connects Cloudflare WAF and AWS WAF and chooses which zones and Web ACLs ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage, [docs/guides/import.md](docs/guides/import.md) for bringing existing connections under Terraform, and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
 
 ## Cloudflare API token
 
@@ -48,7 +48,7 @@ Every SDK import lives in [`internal/api`](internal/api).
 | Variable | Value |
 | --- | --- |
 | `SHIELDSWARM_ENDPOINT` | Local control plane origin that serves `ExchangeApiKey` |
-| `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a service account key with Enforcement points: Write |
+| `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a key for a service account with only Enforcement points: Write |
 | `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Token and zone accepted by the stack's Cloudflare stub |
 | `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_ROLE_ARN`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them |
 

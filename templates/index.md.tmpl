@@ -6,7 +6,7 @@ description: |-
 
 # ShieldSwarm Provider
 
-Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key with the **Enforcement points: Write** capability.
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
 
 Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
 
@@ -28,6 +28,40 @@ Each resource is one ShieldSwarm object:
 AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
 
 {{ tffile "examples/complete/main.tf" }}
+
+## AWS permissions for the Terraform runner
+
+The `shieldswarm/waf-role/aws` module creates one IAM role, `ShieldSwarmAWSWAF-{connection id}`, with inline policies. The credentials Terraform runs with need these actions on `arn:aws:iam::{account}:role/ShieldSwarmAWSWAF-*`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageShieldSwarmRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListRoleTags",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:DeleteRole"
+      ],
+      "Resource": "arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-*"
+    }
+  ]
+}
+```
+
+The complete example also reads the Cloudflare token secret (`secretsmanager:GetSecretValue` on that secret, plus `kms:Decrypt` if it uses a customer managed key) and looks up the Web ACL (`wafv2:ListWebACLs` and `wafv2:GetWebACL`). It needs no WAF write permissions: ShieldSwarm changes Web ACLs through the role.
 
 ## Supplying the Cloudflare API token
 

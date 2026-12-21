@@ -57,6 +57,12 @@ resource "cloudflare_api_token" "shieldswarm" {
       "com.cloudflare.api.account.zone.${var.cloudflare_zone_id}" = "*"
     })
   }]
+
+  # When the token is replaced, ShieldSwarm receives the new one before the
+  # old one is revoked, so zones stay protected.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "shieldswarm_cloudflare_connection" "main" {

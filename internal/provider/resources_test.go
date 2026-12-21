@@ -288,13 +288,13 @@ func TestAWSWAFConnectionImportWhenActive(t *testing.T) {
 	}
 	if _, err := fake.CreateConnectorConnection(ctx, api.CreateConnectionParams{
 		ConnectorID: api.ConnectorAWSWAF, AuthenticationMethodID: "assume-role", Name: name, DisplayName: "AWS prod", IdempotencyKey: "seed-verify",
-		FieldValues: []api.FieldValue{{FieldID: "role-arn", Value: []byte("arn:aws:iam::123456789012:role/x")}},
+		FieldValues: []api.FieldValue{{FieldID: "role-arn", Value: []byte("arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-" + id)}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	const conn = "shieldswarm_aws_waf_connection.prod"
 	const verification = "shieldswarm_aws_waf_connection_verification.prod"
-	config := strings.Replace(awsConfig("tagged", "", false), `role/ShieldSwarmAWSWAF-${shieldswarm_aws_waf_connection.prod.connection_id}`, "role/x", 1)
+	config := awsConfig("tagged", "", false)
 	config = config[:strings.Index(config, `resource "shieldswarm_enforcement_point"`)]
 	unitTest(t, fake,
 		resource.TestStep{Config: config, ResourceName: conn, ImportState: true, ImportStateId: id, ImportStatePersist: true},
@@ -308,12 +308,12 @@ func TestAWSWAFConnectionImportWhenActive(t *testing.T) {
 			Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckResourceAttr(conn, "account_id", "123456789012"),
 				resource.TestCheckResourceAttr(conn, "status", "active"),
-				resource.TestCheckResourceAttr(verification, "role_arn", "arn:aws:iam::123456789012:role/x"),
+				resource.TestCheckResourceAttr(verification, "role_arn", "arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-"+id),
 			),
 		},
 		resource.TestStep{Config: config, PlanOnly: true},
 		resource.TestStep{
-			Config: strings.Replace(config, `"123456789012"`, `"210987654321"`, 1),
+			Config: strings.ReplaceAll(config, "123456789012", "210987654321"), // the role moves with the account
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionDestroyBeforeCreate),
 			}},
@@ -399,6 +399,54 @@ resource "shieldswarm_enforcement_point" "x" {
 			ExpectError: regexp.MustCompile(`not a connection in this workspace`),
 		},
 	)
+}
+
+// A known role_arn must be the module's role for this connection and account;
+// a wrong one fails at plan, before any verification call.
+func TestAWSWAFVerificationRejectsUnexpectedRoleARN(t *testing.T) {
+	fake := newFakeAPI()
+	connection := providerBlock + `
+resource "shieldswarm_aws_waf_connection" "prod" {
+  display_name       = "AWS prod"
+  account_id         = "123456789012"
+  regions            = ["eu-west-1"]
+}
+`
+	verification := func(role string) string {
+		return connection + `
+resource "shieldswarm_aws_waf_connection_verification" "prod" {
+  connection_name = shieldswarm_aws_waf_connection.prod.name
+  role_arn        = "` + role + `"
+}
+`
+	}
+	unitTest(t, fake,
+		resource.TestStep{Config: connection},
+		resource.TestStep{
+			Config:      verification("arn:aws:iam::210987654321:role/ShieldSwarmAWSWAF-${shieldswarm_aws_waf_connection.prod.connection_id}"),
+			ExpectError: regexp.MustCompile(`role_arn must be\s+arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-[0-9a-f-]{36}`),
+		},
+		resource.TestStep{
+			Config:      verification("arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-other"),
+			ExpectError: regexp.MustCompile(`role_arn must be\s+arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-`),
+		},
+		resource.TestStep{
+			Config: verification("arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-${shieldswarm_aws_waf_connection.prod.connection_id}"),
+			Check:  resource.TestCheckResourceAttr("shieldswarm_aws_waf_connection_verification.prod", "status", "active"),
+		},
+	)
+	if n := len(fake.callsTo("CreateConnectorConnection")); n != 1 {
+		t.Errorf("verification calls = %d, want only the one with the right role", n)
+	}
+}
+
+func TestPermissionDeniedNamesCapability(t *testing.T) {
+	fake := newFakeAPI()
+	fake.denied["CreateConnectorConnection"] = true
+	unitTest(t, fake, resource.TestStep{
+		Config:      cloudflareConfig("token-1", false),
+		ExpectError: regexp.MustCompile(`"Enforcement\s+points:\s+Write"`),
+	})
 }
 
 func TestEnforcementPointFailureIsReported(t *testing.T) {

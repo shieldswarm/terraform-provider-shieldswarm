@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -18,7 +20,10 @@ import (
 	"github.com/shieldswarm/terraform-provider-shieldswarm/internal/api"
 )
 
-var _ resource.ResourceWithImportState = &awsWAFConnectionVerificationResource{}
+var (
+	_ resource.ResourceWithImportState = &awsWAFConnectionVerificationResource{}
+	_ resource.ResourceWithModifyPlan  = &awsWAFConnectionVerificationResource{}
+)
 
 type awsWAFConnectionVerificationResource struct{ client *client }
 
@@ -97,6 +102,10 @@ func (r *awsWAFConnectionVerificationResource) Create(ctx context.Context, req r
 		return
 	}
 	displayName, role := conn.DisplayName, plan.RoleARN.ValueString()
+	if err := checkRoleARN(role, setupAccountID(conn), id); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("role_arn"), "Unexpected role ARN", err.Error())
+		return
+	}
 	digest := sha256.Sum256([]byte(role))
 	var lastErr error
 	err = waitFor(ctx, "AWS role verification", func() (bool, error) {
@@ -106,7 +115,7 @@ func (r *awsWAFConnectionVerificationResource) Create(ctx context.Context, req r
 			FieldValues:    []api.FieldValue{{FieldID: "role-arn", Value: []byte(role)}},
 			IdempotencyKey: idempotencyKey("verify", id, hex.EncodeToString(digest[:8])),
 		})
-		if lastErr == nil || api.IsNotFound(lastErr) || api.IsInvalidArgument(lastErr) {
+		if lastErr == nil || api.IsNotFound(lastErr) || api.IsInvalidArgument(lastErr) || api.IsPermissionDenied(lastErr) {
 			return true, lastErr
 		}
 		return false, nil
@@ -126,6 +135,58 @@ func (r *awsWAFConnectionVerificationResource) Create(ctx context.Context, req r
 	}
 	plan.ID, plan.Status = types.StringValue(id.String()), types.StringValue(conn.Status.String())
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+}
+
+// ModifyPlan checks a known role_arn against the role the module creates, so a
+// wrong ARN fails at plan instead of after minutes of verification retries.
+func (r *awsWAFConnectionVerificationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+	var name, role types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("connection_name"), &name)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("role_arn"), &role)...)
+	if resp.Diagnostics.HasError() || name.IsUnknown() || role.IsUnknown() {
+		return
+	}
+	id, err := r.client.parseConnectionName(name.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("connection_name"), "Invalid connection", err.Error())
+		return
+	}
+	// The account is only readable while the connection is pending. Read
+	// errors surface on apply; here they only mean the account is unchecked.
+	conn, _ := r.client.getConnection(ctx, api.ConnectorAWSWAF, name.ValueString())
+	if err := checkRoleARN(role.ValueString(), setupAccountID(conn), id); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("role_arn"), "Unexpected role ARN", err.Error())
+	}
+}
+
+var roleARNPattern = regexp.MustCompile(`^arn:aws:iam::([0-9]{12}):role/ShieldSwarmAWSWAF-(.+)$`)
+
+// checkRoleARN requires the role the shieldswarm/waf-role/aws module creates:
+// arn:aws:iam::<account_id>:role/ShieldSwarmAWSWAF-<connection_id>. An empty
+// accountID accepts any account.
+func checkRoleARN(role, accountID string, connectionID uuid.UUID) error {
+	account := accountID
+	if account == "" {
+		account = "<account_id>"
+	}
+	want := "arn:aws:iam::" + account + ":role/ShieldSwarmAWSWAF-" + connectionID.String()
+	m := roleARNPattern.FindStringSubmatch(role)
+	if m == nil || m[2] != connectionID.String() || (accountID != "" && m[1] != accountID) {
+		return fmt.Errorf("role_arn must be %s, the role the shieldswarm/waf-role/aws module creates for this connection; got %q", want, role)
+	}
+	return nil
+}
+
+// setupAccountID returns the AWS account of a pending connection, or "".
+func setupAccountID(conn *api.Connection) string {
+	if conn == nil || conn.RoleSetup == nil {
+		return ""
+	}
+	inputs, _ := terraformInputs(conn.RoleSetup)
+	return inputs.AccountID
 }
 
 // Read keeps the verification while the connection is active. Otherwise it

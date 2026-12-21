@@ -6,7 +6,7 @@ description: |-
 
 # ShieldSwarm Provider
 
-Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key with the **Enforcement points: Write** capability.
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
 
 Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
 
@@ -69,8 +69,8 @@ terraform {
   }
 }
 
-# SHIELDSWARM_API_KEY holds a service account key with the
-# "Enforcement points: Write" capability.
+# SHIELDSWARM_API_KEY holds a service account key. The service account needs
+# only the "Enforcement points: Write" capability.
 provider "shieldswarm" {
   workspace = var.shieldswarm_workspace
 }
@@ -149,6 +149,40 @@ resource "shieldswarm_enforcement_point" "checkout" {
 #   }
 # }
 ```
+
+## AWS permissions for the Terraform runner
+
+The `shieldswarm/waf-role/aws` module creates one IAM role, `ShieldSwarmAWSWAF-{connection id}`, with inline policies. The credentials Terraform runs with need these actions on `arn:aws:iam::{account}:role/ShieldSwarmAWSWAF-*`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageShieldSwarmRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateRole",
+        "iam:GetRole",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:TagRole",
+        "iam:UntagRole",
+        "iam:ListRoleTags",
+        "iam:PutRolePolicy",
+        "iam:GetRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListInstanceProfilesForRole",
+        "iam:DeleteRole"
+      ],
+      "Resource": "arn:aws:iam::123456789012:role/ShieldSwarmAWSWAF-*"
+    }
+  ]
+}
+```
+
+The complete example also reads the Cloudflare token secret (`secretsmanager:GetSecretValue` on that secret, plus `kms:Decrypt` if it uses a customer managed key) and looks up the Web ACL (`wafv2:ListWebACLs` and `wafv2:GetWebACL`). It needs no WAF write permissions: ShieldSwarm changes Web ACLs through the role.
 
 ## Supplying the Cloudflare API token
 
@@ -233,6 +267,12 @@ resource "cloudflare_api_token" "shieldswarm" {
       "com.cloudflare.api.account.zone.${var.cloudflare_zone_id}" = "*"
     })
   }]
+
+  # When the token is replaced, ShieldSwarm receives the new one before the
+  # old one is revoked, so zones stay protected.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "shieldswarm_cloudflare_connection" "main" {
@@ -279,6 +319,6 @@ The provider generates each connection and enforcement point ID before its first
 
 ### Optional
 
-- `api_key` (String, Sensitive) Service account API key with the Enforcement points Write capability. Defaults to `SHIELDSWARM_API_KEY`.
+- `api_key` (String, Sensitive) Service account API key. The service account needs only the Enforcement points: Write capability. Defaults to `SHIELDSWARM_API_KEY`.
 - `endpoint` (String) ShieldSwarm control plane origin that exchanges the key; HTTPS unless the host is loopback. Defaults to `SHIELDSWARM_ENDPOINT`, then `https://app.shieldswarm.com`. The Data Zone origin comes from the exchange.
 - `workspace` (String) Workspace to manage, as `workspaces/{uuid}`. Defaults to `SHIELDSWARM_WORKSPACE`.

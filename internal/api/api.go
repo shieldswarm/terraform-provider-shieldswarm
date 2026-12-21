@@ -152,6 +152,11 @@ func IsConflict(err error) bool { return hasCode(err, shieldswarm.ErrorCodeConfl
 // IsInvalidArgument reports a request the API will never accept.
 func IsInvalidArgument(err error) bool { return hasCode(err, shieldswarm.ErrorCodeInvalidArgument) }
 
+// IsPermissionDenied reports that the caller lacks a capability. The SDK adds
+// ErrorCodePermissionDenied in its next release; until then the code is
+// matched as a string, which works with both.
+func IsPermissionDenied(err error) bool { return hasCode(err, "permission_denied") }
+
 // IsUnavailable reports a transient failure that is safe to retry with the
 // same idempotency key.
 func IsUnavailable(err error) bool { return hasCode(err, shieldswarm.ErrorCodeUnavailable) }

@@ -56,7 +56,7 @@ func (p *shieldswarmProvider) Schema(_ context.Context, _ provider.SchemaRequest
 			"api_key": schema.StringAttribute{
 				Optional:    true,
 				Sensitive:   true,
-				Description: "Service account API key with the Enforcement points Write capability. Defaults to `SHIELDSWARM_API_KEY`.",
+				Description: "Service account API key. The service account needs only the Enforcement points: Write capability. Defaults to `SHIELDSWARM_API_KEY`.",
 			},
 			"workspace": schema.StringAttribute{
 				Optional:    true,

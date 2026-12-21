@@ -20,8 +20,8 @@ terraform {
   }
 }
 
-# SHIELDSWARM_API_KEY holds a service account key with the
-# "Enforcement points: Write" capability.
+# SHIELDSWARM_API_KEY holds a service account key. The service account needs
+# only the "Enforcement points: Write" capability.
 provider "shieldswarm" {
   workspace = var.shieldswarm_workspace
 }

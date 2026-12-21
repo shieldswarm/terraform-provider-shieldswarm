@@ -19,10 +19,11 @@ type fakeAPI struct {
 	mu            sync.Mutex
 	connections   map[string]*fakeConnection
 	installations map[string]*fakeInstallation
-	replies       map[string]any // idempotency key -> first reply
-	calls         []string       // "Method key"
-	failNext      map[string]int // method -> transient failures to inject
-	verifyFails   int            // role verifications to reject, like a role IAM has not propagated yet
+	replies       map[string]any  // idempotency key -> first reply
+	calls         []string        // "Method key"
+	failNext      map[string]int  // method -> transient failures to inject
+	verifyFails   int             // role verifications to reject, like a role IAM has not propagated yet
+	denied        map[string]bool // methods the service account key may not call
 }
 
 type fakeConnection struct {
@@ -42,7 +43,7 @@ type fakeInstallation struct {
 }
 
 func newFakeAPI() *fakeAPI {
-	return &fakeAPI{connections: map[string]*fakeConnection{}, installations: map[string]*fakeInstallation{}, replies: map[string]any{}, failNext: map[string]int{}}
+	return &fakeAPI{connections: map[string]*fakeConnection{}, installations: map[string]*fakeInstallation{}, replies: map[string]any{}, failNext: map[string]int{}, denied: map[string]bool{}}
 }
 
 func (f *fakeAPI) connect(context.Context, api.Config) (*api.Session, error) {
@@ -51,6 +52,9 @@ func (f *fakeAPI) connect(context.Context, api.Config) (*api.Session, error) {
 
 func (f *fakeAPI) record(method, key string) error {
 	f.calls = append(f.calls, strings.TrimSpace(method+" "+key))
+	if f.denied[method] {
+		return &api.Error{Code: "permission_denied", Message: "permission denied"}
+	}
 	if f.failNext[method] > 0 {
 		f.failNext[method]--
 		return api.UnavailableError()

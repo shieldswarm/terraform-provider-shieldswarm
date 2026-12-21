@@ -181,12 +181,12 @@ func (r *enforcementPointResource) read(ctx context.Context, m *enforcementPoint
 		return nil
 	}
 	if err != nil {
-		d.AddError("Cannot read enforcement point", err.Error())
+		addAPIError(&d, "Cannot read enforcement point", err)
 		return d
 	}
 	nickname, err := r.client.nickname(ctx, name)
 	if err != nil {
-		d.AddError("Cannot read enforcement point nickname", err.Error())
+		addAPIError(&d, "Cannot read enforcement point nickname", err)
 		return d
 	}
 	m.ResourceID = types.StringValue(inst.ResourceID)
