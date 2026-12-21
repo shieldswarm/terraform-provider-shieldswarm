@@ -73,8 +73,10 @@ func (r *cloudflareConnectionResource) Schema(ctx context.Context, _ resource.Sc
 			},
 			"api_token": schema.StringAttribute{
 				Required: true, WriteOnly: true, Sensitive: true,
-				MarkdownDescription: "Cloudflare API token with Zone:Read, Zone WAF Write and Zone Analytics Read on the zones to protect. " +
-					"Write-only (Terraform 1.11 or later): it is never stored in state or read back. Changing it rotates the token in place; zones stay protected.",
+				MarkdownDescription: "Cloudflare API token with Zone Read, Zone WAF Write and Analytics Read on the zones to protect; an account-owned token is recommended. " +
+					"Write-only (Terraform 1.11 or later): it is never stored in state or read back. " +
+					"Create it once, keep it in a secrets manager and pass it through an ephemeral resource such as `aws_secretsmanager_secret_version`, or an ephemeral variable. " +
+					"Changing it, including updating the secret, rotates the token in place on the next apply; zones stay protected.",
 			},
 			"alert_centre_enabled": schema.BoolAttribute{
 				Optional: true, Computed: true, Default: booldefault.StaticBool(false),

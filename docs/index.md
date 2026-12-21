@@ -50,6 +50,10 @@ AWS takes two resources because the role's trust policy needs the external ID Sh
 # Connects one Cloudflare account and one AWS account to ShieldSwarm and adds
 # one zone and one Web ACL as enforcement points. Only the service account key
 # is created in the ShieldSwarm UI.
+#
+# The Cloudflare API token is created once, outside Terraform, and kept in AWS
+# Secrets Manager. Terraform reads it ephemerally, so it never reaches the plan
+# or state, and the runner needs no Cloudflare credential.
 
 terraform {
   required_version = ">= 1.11" # write-only api_token
@@ -58,13 +62,9 @@ terraform {
       source  = "shieldswarm/shieldswarm"
       version = "~> 0.1"
     }
-    cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "~> 5.0"
-    }
     aws = {
       source  = "hashicorp/aws"
-      version = ">= 5.0"
+      version = ">= 5.77.0" # ephemeral aws_secretsmanager_secret_version
     }
   }
 }
@@ -75,46 +75,28 @@ provider "shieldswarm" {
   workspace = var.shieldswarm_workspace
 }
 
-provider "cloudflare" {}
-
 provider "aws" {
   region = var.aws_region
 }
 
 # --- Cloudflare: one token, then one enforcement point per zone -------------
 
-data "cloudflare_zone" "www" {
-  zone_id = var.cloudflare_zone_id
-}
-
-data "cloudflare_api_token_permission_groups_list" "all" {}
-
-locals {
-  shieldswarm_permission_groups = [
-    for group in data.cloudflare_api_token_permission_groups_list.all.result : group.id
-    if contains(["Zone Read", "Zone WAF Write", "Analytics Read"], group.name) && contains(group.scopes, "com.cloudflare.api.account.zone")
-  ]
-}
-
-resource "cloudflare_api_token" "shieldswarm" {
-  name = "shieldswarm"
-  policies = [{
-    effect            = "allow"
-    permission_groups = [for id in local.shieldswarm_permission_groups : { id = id }]
-    resources = jsonencode({
-      "com.cloudflare.api.account.zone.${data.cloudflare_zone.www.zone_id}" = "*"
-    })
-  }]
+# Create the token once in the Cloudflare dashboard, preferably as an
+# account-owned token, with Zone Read, Zone WAF Write and Analytics Read on the
+# zones to protect, and store it as the secret's value. Updating the secret
+# rotates the token in place on the next apply; zones stay protected.
+ephemeral "aws_secretsmanager_secret_version" "cloudflare" {
+  secret_id = var.cloudflare_token_secret_id
 }
 
 resource "shieldswarm_cloudflare_connection" "main" {
   display_name = "Cloudflare"
-  api_token    = cloudflare_api_token.shieldswarm.value # write-only; a new token rotates in place
+  api_token    = ephemeral.aws_secretsmanager_secret_version.cloudflare.secret_string
 }
 
 resource "shieldswarm_enforcement_point" "www" {
   connection_name = shieldswarm_cloudflare_connection.main.name
-  resource_id     = data.cloudflare_zone.www.zone_id
+  resource_id     = var.cloudflare_zone_id
   nickname        = "www-prod"
 }
 
@@ -166,6 +148,102 @@ resource "shieldswarm_enforcement_point" "checkout" {
 #     ignore_changes = [rule]
 #   }
 # }
+```
+
+## Supplying the Cloudflare API token
+
+Create the token once in the Cloudflare dashboard, preferably as an account-owned token, with **Zone Read**, **Zone WAF Write** and **Analytics Read** on the zones ShieldSwarm should protect. Store it in a secrets manager and read it with an ephemeral resource, as the example above does with `aws_secretsmanager_secret_version` (AWS provider 5.77.0 or later). The token then never appears in your plan or state, and your Terraform runner needs no Cloudflare credential. To rotate the token, update the secret: the next apply rotates it in place and zones stay protected.
+
+Without a secrets manager, pass the token in an ephemeral variable and set it with `TF_VAR_cloudflare_api_token`:
+
+```terraform
+variable "cloudflare_api_token" {
+  type      = string
+  ephemeral = true
+  sensitive = true
+}
+
+resource "shieldswarm_cloudflare_connection" "main" {
+  display_name = "Cloudflare"
+  api_token    = var.cloudflare_api_token
+}
+```
+
+### Advanced: creating the token with Terraform
+
+You can create the token with `cloudflare_api_token` instead. This has two costs: the runner needs a Cloudflare credential with **API Tokens: Edit**, which can create tokens with any permission and is effectively account admin, and `cloudflare_api_token.value` is stored in plaintext in your state.
+
+```terraform
+# Advanced: create the Cloudflare API token with Terraform instead of storing
+# one in a secrets manager.
+#
+# Only use this if you accept both costs:
+#   - The runner needs a Cloudflare credential with "API Tokens: Edit", which
+#     can create tokens with any permission, so it is effectively account admin.
+#   - cloudflare_api_token.value is stored in plaintext in your Terraform state.
+#
+# ShieldSwarm itself never stores the token in state: api_token is write-only.
+
+terraform {
+  required_version = ">= 1.11"
+  required_providers {
+    shieldswarm = {
+      source  = "shieldswarm/shieldswarm"
+      version = "~> 0.1"
+    }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "shieldswarm" {
+  workspace = var.shieldswarm_workspace
+}
+
+# CLOUDFLARE_API_TOKEN must hold a token with API Tokens: Edit.
+provider "cloudflare" {}
+
+variable "shieldswarm_workspace" {
+  type        = string
+  description = "Workspace to manage, as workspaces/{uuid}."
+}
+
+variable "cloudflare_zone_id" {
+  type        = string
+  description = "Cloudflare zone to protect."
+}
+
+data "cloudflare_api_token_permission_groups_list" "all" {}
+
+locals {
+  shieldswarm_permission_groups = [
+    for group in data.cloudflare_api_token_permission_groups_list.all.result : group.id
+    if contains(["Zone Read", "Zone WAF Write", "Analytics Read"], group.name) && contains(group.scopes, "com.cloudflare.api.account.zone")
+  ]
+}
+
+resource "cloudflare_api_token" "shieldswarm" {
+  name = "shieldswarm"
+  policies = [{
+    effect            = "allow"
+    permission_groups = [for id in local.shieldswarm_permission_groups : { id = id }]
+    resources = jsonencode({
+      "com.cloudflare.api.account.zone.${var.cloudflare_zone_id}" = "*"
+    })
+  }]
+}
+
+resource "shieldswarm_cloudflare_connection" "main" {
+  display_name = "Cloudflare"
+  api_token    = cloudflare_api_token.shieldswarm.value
+}
+
+resource "shieldswarm_enforcement_point" "www" {
+  connection_name = shieldswarm_cloudflare_connection.main.name
+  resource_id     = var.cloudflare_zone_id
+}
 ```
 
 ## Keep ShieldSwarm's rules when you manage your WAF with Terraform

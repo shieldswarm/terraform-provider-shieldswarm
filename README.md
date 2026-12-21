@@ -2,6 +2,25 @@
 
 Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. Version 0.1 connects Cloudflare WAF and AWS WAF and chooses which zones and Web ACLs ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
 
+## Cloudflare API token
+
+Create the token once, preferably account-owned, with Zone Read, Zone WAF Write and Analytics Read on the zones to protect. Keep it in a secrets manager and pass it through an ephemeral resource, so it never reaches plan or state and the Terraform runner needs no Cloudflare credential:
+
+```hcl
+ephemeral "aws_secretsmanager_secret_version" "cloudflare" { # AWS provider >= 5.77.0
+  secret_id = var.cloudflare_token_secret_id
+}
+
+resource "shieldswarm_cloudflare_connection" "main" {
+  display_name = "Cloudflare"
+  api_token    = ephemeral.aws_secretsmanager_secret_version.cloudflare.secret_string
+}
+```
+
+Updating the secret rotates the token in place on the next apply. Without a secrets manager, declare `variable "cloudflare_api_token" { type = string, ephemeral = true, sensitive = true }` and set `TF_VAR_cloudflare_api_token`.
+
+[examples/cloudflare-token-automated](examples/cloudflare-token-automated) creates the token with `cloudflare_api_token` instead. Avoid it unless you accept that the runner needs a Cloudflare credential with API Tokens: Edit (effectively account admin) and that the token value is stored in plaintext in state.
+
 | Resource | API calls |
 | --- | --- |
 | `shieldswarm_cloudflare_connection` | `CreateConnectorConnection`; `RotateConnectorCredential` when `api_token` changes; `SetConnectorAlertCentre`; destroy disconnects, waits, then deletes |

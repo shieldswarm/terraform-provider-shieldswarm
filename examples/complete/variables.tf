@@ -3,6 +3,11 @@ variable "shieldswarm_workspace" {
   description = "Workspace to manage, as workspaces/{uuid}."
 }
 
+variable "cloudflare_token_secret_id" {
+  type        = string
+  description = "AWS Secrets Manager secret (name or ARN) whose value is the scoped Cloudflare API token."
+}
+
 variable "cloudflare_zone_id" {
   type        = string
   description = "Cloudflare zone to protect."
