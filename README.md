@@ -56,9 +56,17 @@ Every SDK import lives in [`internal/api`](internal/api).
 | Variable | Value |
 | --- | --- |
 | `SHIELDSWARM_ENDPOINT` | Local control plane origin that serves `ExchangeApiKey` |
-| `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a key for a service account with only Enforcement points: Write |
+| `SHIELDSWARM_WORKSPACE`, `SHIELDSWARM_API_KEY` | A local workspace and a key for a service account with only Enforcement points: Write (`enforcement_points.manage`) |
 | `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN`, `SHIELDSWARM_ACC_CLOUDFLARE_TOKEN_2`, `SHIELDSWARM_ACC_CLOUDFLARE_ZONE_ID` | Two tokens (the second tests rotation) and a zone accepted by the stack |
-| `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them. The stack's AWS stub must accept the role `ShieldSwarmAWSWAF-{connection id}` in that account |
+| `SHIELDSWARM_ACC_AWS_ACCOUNT_ID`, `SHIELDSWARM_ACC_AWS_WEB_ACL_ARN` | Optional; AWS steps skip without them |
+| `SHIELDSWARM_ACC_AWS_FAKE_URL` | The local regional API origin when it runs the AWS fake. The test then tells the fake to trust the new connection's role, as the role module would in a real account |
+
+The platform repo's `task dev` stack (platform 0.115.0 or later) runs both tests against its Cloudflare and AWS fakes:
+
+- `SHIELDSWARM_ENDPOINT=http://localhost:8080` and `SHIELDSWARM_ACC_AWS_FAKE_URL=http://localhost:9090`.
+- A service account key created as a local persona, with only `enforcement_points.manage`.
+- Any two Cloudflare tokens and zone `zone-1`. The fake accepts every token, so rotation is checked only up to the API.
+- AWS account `123456789012` and the fake's CloudFront Web ACL `arn:aws:wafv2:us-east-1:123456789012:global/webacl/api/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`. The fake stands in for IAM, so this does not test a real role or trust policy.
 
 The tests create, rename, rotate and destroy resources. They import each ShieldSwarm resource through an `import` block using the IDs the UI copies. Only the Cloudflare connection should plan a one-time token resend. The tests skip when a variable is missing.
 
