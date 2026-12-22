@@ -23,6 +23,8 @@ type fakeAPI struct {
 	failNext      map[string]int  // method -> transient failures to inject
 	verifyErrors  []error         // consecutive AWS verification responses before success
 	denied        map[string]bool // methods the service account key may not call
+
+	hideActiveGoogleSetup bool
 }
 
 type fakeConnection struct {
@@ -154,8 +156,9 @@ func (f *fakeAPI) view(c *fakeConnection) *api.Connection {
 		setup.Instructions = []api.SetupSection{{Title: "Manual / Terraform instructions", Values: []api.SetupValue{{Label: "Terraform inputs", Value: string(inputs)}}}}
 		out.RoleSetup = setup
 	}
-	// Like the platform, Cloud Armor setup is shown only while pending.
-	if c.connector == api.ConnectorGCPArmor && c.conn.Status == api.ConnectionPending {
+	// Like the platform, Cloud Armor setup is shown while pending or active;
+	// hideActiveGoogleSetup models platforms that hid it once verified.
+	if c.connector == api.ConnectorGCPArmor && (c.conn.Status == api.ConnectionPending || (c.conn.Status == api.ConnectionActive && !f.hideActiveGoogleSetup)) {
 		out.RoleSetup = &api.RoleSetup{Instructions: googleSetupInstructions(c)}
 	}
 	return &out

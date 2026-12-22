@@ -70,7 +70,7 @@ With the complete example, matching IAM roles and policies should import without
 
 The provider needs platform 0.115.0 or later: service account keys on connector RPCs (ENG-701/702), `RotateConnectorCredential` (ENG-703), nicknames on installations and role setup on active AWS connections. The complete example's `shieldswarm/waf-role/aws` module is published by ENG-705. The Cloud Armor example's `shieldswarm/cloud-armor-access/google` module is mirrored from `deploy/integrations/gcp-cloud-armor/terraform` in shieldswarm/platform to shieldswarm/terraform-google-cloud-armor-access.
 
-ShieldSwarm returns a Cloud Armor connection's setup only while it is pending, so a verified Cloud Armor connection cannot be imported. Returning the setup for active connections, as AWS does, would lift that.
+Importing a verified Cloud Armor connection needs a platform that returns its setup after verification (shieldswarm/platform `feat(regional): return Google trust setup for active Cloud Armor connections`). Against an older platform the provider refuses that import instead of planning a replacement.
 
 ## Release
 

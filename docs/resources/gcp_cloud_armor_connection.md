@@ -4,15 +4,12 @@ page_title: "shieldswarm_gcp_cloud_armor_connection Resource - shieldswarm"
 subcategory: ""
 description: |-
   Prepares a Google Cloud Armor connection for one Google Cloud project. ShieldSwarm returns the trust values for this connection; pass them to the shieldswarm/cloud-armor-access/google module, which creates the workload identity pool, provider, service account and custom role you name here, then activate the connection with shieldswarm_gcp_cloud_armor_connection_verification.
-  ShieldSwarm returns the trust values only until the connection is verified; the provider keeps them in state.
   Destroying this resource disconnects the project, which removes ShieldSwarm's rules from every connected policy.
 ---
 
 # shieldswarm_gcp_cloud_armor_connection (Resource)
 
 Prepares a Google Cloud Armor connection for one Google Cloud project. ShieldSwarm returns the trust values for this connection; pass them to the `shieldswarm/cloud-armor-access/google` module, which creates the workload identity pool, provider, service account and custom role you name here, then activate the connection with `shieldswarm_gcp_cloud_armor_connection_verification`.
-
-ShieldSwarm returns the trust values only until the connection is verified; the provider keeps them in state.
 
 Destroying this resource disconnects the project, which removes ShieldSwarm's rules from every connected policy.
 
@@ -67,7 +64,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import a pending connection by its Connection ID or UUID. A verified
-# connection cannot be imported: ShieldSwarm no longer returns its trust setup.
+# Import by the Connection ID from the ShieldSwarm UI, or the connection UUID.
 terraform import shieldswarm_gcp_cloud_armor_connection.prod 7c3e9a1b-2d4f-4e6a-8b0c-1d2e3f4a5b6c
 ```

@@ -34,7 +34,19 @@ Only connections that have enforcement points appear in that sheet. For an AWS c
 
 ### Google Cloud Armor
 
-ShieldSwarm returns a Cloud Armor connection's trust values only until it is verified, so a verified Cloud Armor connection made in the UI cannot be imported. Import its verification and enforcement points to manage the policies with Terraform, or create a replacement connection with Terraform and move the policies to it. A connection that is still pending imports with all its values; import the module's Google resources with the IDs the `google` provider documents.
+A Cloud Armor connection, pending or verified, imports with its project, identity and trust values, so the plan changes nothing. Import the module's Google resources too, or Terraform tries to create a pool and service account that already exist. With `project` the project ID, `number` the pool project's number, and the pool, provider, service account and role from the connection:
+
+| Module resource | Import ID |
+| --- | --- |
+| `google_project_service.shieldswarm["<api>"]` | `{project}/<api>`, for each of the six APIs |
+| `google_iam_workload_identity_pool.shieldswarm` | `projects/{number}/locations/global/workloadIdentityPools/{pool}` |
+| `google_iam_workload_identity_pool_provider.shieldswarm` | `projects/{number}/locations/global/workloadIdentityPools/{pool}/providers/{provider}` |
+| `google_service_account.shieldswarm` | `projects/{project}/serviceAccounts/{service_account_email}` |
+| `google_project_iam_custom_role.shieldswarm` | `projects/{project}/roles/{custom_role_id}` |
+| `google_project_iam_member.shieldswarm` | `{project} projects/{project}/roles/{custom_role_id} serviceAccount:{service_account_email}` |
+| `google_service_account_iam_member.shieldswarm` | `projects/{project}/serviceAccounts/{service_account_email} roles/iam.workloadIdentityUser principal://iam.googleapis.com/projects/{number}/locations/global/workloadIdentityPools/{pool}/subject/{trusted_subject}` |
+
+Older ShieldSwarm versions return no trust setup once a connection is verified. The provider then refuses to import it, because the plan would replace the connection and disconnect its policies. Import its verification and enforcement points instead.
 
 ## Write the import blocks
 

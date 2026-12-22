@@ -796,12 +796,13 @@ func TestGCPServiceAccountMustBeInProject(t *testing.T) {
 	})
 }
 
-// A pending connection imports with its arguments and trust values; a
-// verified one cannot, because ShieldSwarm no longer returns its setup.
+// Pending and verified connections import with their arguments and trust
+// values, so the plan changes nothing.
 func TestGCPCloudArmorConnectionImport(t *testing.T) {
 	fake := newFakeAPI()
 	config := gcpConfig(gcpEmail, false)
 	connOnly := config[:strings.Index(config, `# Stands in`)]
+	verify := plancheck.ExpectEmptyPlan()
 	unitTest(t, fake,
 		resource.TestStep{Config: connOnly},
 		resource.TestStep{
@@ -809,14 +810,38 @@ func TestGCPCloudArmorConnectionImport(t *testing.T) {
 			ImportStateVerifyIgnore: []string{"timeouts"},
 		},
 		resource.TestStep{Config: config},
+		// State keeps the status from preparation until the next refresh.
 		resource.TestStep{
-			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true,
-			ExpectError: regexp.MustCompile(`is\s+active, and ShieldSwarm returns its Google trust setup only while it is\s+pending`),
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts", "status", "version"},
 		},
-		// The verification and its policies still import.
+		resource.TestStep{
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection_verification.prod", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
 		resource.TestStep{
 			ResourceName: "shieldswarm_enforcement_point.api", ImportState: true, ImportStateVerify: true,
 			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
+		resource.TestStep{Config: config, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{verify}}},
+	)
+}
+
+// Importing a verified connection from a platform that hides its setup would
+// plan a replacement, which disconnects every policy, so import refuses.
+func TestGCPCloudArmorImportRefusedWithoutSetup(t *testing.T) {
+	fake := newFakeAPI()
+	config := gcpConfig(gcpEmail, false)
+	unitTest(t, fake,
+		resource.TestStep{Config: config},
+		resource.TestStep{
+			PreConfig:    func() { fake.hideActiveGoogleSetup = true },
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true,
+			ExpectError: regexp.MustCompile(`ShieldSwarm returned no Google trust setup`),
+		},
+		resource.TestStep{
+			// Without setup the trust values stay in state and nothing changes.
+			Config: config, PlanOnly: true,
 		},
 	)
 }

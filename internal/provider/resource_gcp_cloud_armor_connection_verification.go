@@ -125,7 +125,7 @@ func (r *gcpCloudArmorConnectionVerificationResource) Create(ctx context.Context
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
-// ModifyPlan checks a known service account against the pending connection,
+// ModifyPlan checks a known service account against the connection,
 // so a mismatch fails at plan instead of after minutes of retries.
 func (r *gcpCloudArmorConnectionVerificationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() || r.client == nil {
@@ -148,8 +148,8 @@ func (r *gcpCloudArmorConnectionVerificationResource) ModifyPlan(ctx context.Con
 	}
 }
 
-// checkServiceAccount compares email with a pending connection's service
-// account. Verified connections return no setup, so any email passes.
+// checkServiceAccount compares email with the connection's service account.
+// Without setup, from an older platform, any email passes.
 func checkServiceAccount(email string, conn *api.Connection) error {
 	if conn == nil {
 		return nil
@@ -179,10 +179,14 @@ func (r *gcpCloudArmorConnectionVerificationResource) Read(ctx context.Context, 
 		return
 	}
 	state.Status = types.StringValue(conn.Status.String())
+	if trust, ok := googleTrust(conn.RoleSetup); ok {
+		state.ServiceAccountEmail = types.StringValue(trust.ServiceAccountEmail)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 
-// Update is reached only to fill in service_account_email after import.
+// Update is reached only to fill in service_account_email after import from
+// a platform that returns no setup for verified connections.
 func (r *gcpCloudArmorConnectionVerificationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan gcpCloudArmorConnectionVerificationModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)

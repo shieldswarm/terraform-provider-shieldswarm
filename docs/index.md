@@ -254,7 +254,7 @@ resource "shieldswarm_enforcement_point" "api" {
 
 The module creates a workload identity pool and AWS provider, a service account, a custom role with seven Cloud Armor permissions, two grants, and enables six Google APIs, which it never disables. The Terraform runner needs Workload Identity Pool Admin, Service Account Admin, Role Administrator and Project IAM Admin on the project, plus Service Usage Admin unless `manage_google_apis = false`; the project Owner role covers all of them. Google can take a few minutes to apply new grants, so verification retries for up to ten minutes; set `timeouts { create = "..." }` on the verification to wait longer.
 
-ShieldSwarm returns a Cloud Armor connection's trust values only until it is verified. The provider keeps them in state, so keep that state: a verified connection cannot be imported. Import its enforcement points instead, or replace the connection with one Terraform creates.
+Connections made in the ShieldSwarm UI, pending or verified, can be imported with their trust values; see the import guide.
 
 ## AWS permissions for the Terraform runner
 
