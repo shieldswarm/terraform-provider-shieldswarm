@@ -678,3 +678,170 @@ func TestEnforcementPointFailureIsReported(t *testing.T) {
 		ExpectError: regexp.MustCompile(`could not add denied-zone: missing_permission`),
 	})
 }
+
+func gcpConfig(email string, alertCentre bool) string {
+	return providerBlock + fmt.Sprintf(`
+resource "shieldswarm_gcp_cloud_armor_connection" "prod" {
+  display_name               = "Cloud Armor prod"
+  project_id                 = "example-project"
+  workload_identity_provider = "projects/123456789012/locations/global/workloadIdentityPools/shieldswarm/providers/shieldswarm-aws"
+  service_account_email      = "shieldswarm-armor@example-project.iam.gserviceaccount.com"
+  alert_centre_enabled       = %t
+}
+
+# Stands in for the shieldswarm/cloud-armor-access/google module.
+resource "terraform_data" "access" {
+  input = {
+    aws_account_id  = shieldswarm_gcp_cloud_armor_connection.prod.aws_account_id
+    trusted_subject = shieldswarm_gcp_cloud_armor_connection.prod.trusted_subject
+    custom_role_id  = shieldswarm_gcp_cloud_armor_connection.prod.custom_role_id
+    email           = %q
+  }
+}
+
+resource "shieldswarm_gcp_cloud_armor_connection_verification" "prod" {
+  connection_name       = shieldswarm_gcp_cloud_armor_connection.prod.name
+  service_account_email = terraform_data.access.output.email
+}
+
+resource "shieldswarm_enforcement_point" "api" {
+  connection_name = shieldswarm_gcp_cloud_armor_connection_verification.prod.connection_name
+  resource_id     = "api-policy"
+}
+`, alertCentre, email)
+}
+
+const gcpEmail = "shieldswarm-armor@example-project.iam.gserviceaccount.com"
+
+func TestGCPCloudArmorConnectionLifecycle(t *testing.T) {
+	fake := newFakeAPI()
+	// Google refuses until new grants propagate.
+	fake.verifyErrors = []error{api.ConflictError("connector state blocks this action"), api.ConflictError("connector state blocks this action"), api.UnavailableError()}
+	const conn = "shieldswarm_gcp_cloud_armor_connection.prod"
+	unitTest(t, fake,
+		resource.TestStep{
+			Config: gcpConfig(gcpEmail, false),
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr(conn, "aws_account_id", "999999999999"),
+				resource.TestMatchResourceAttr(conn, "trusted_subject", regexp.MustCompile(`^arn:aws:sts::999999999999:assumed-role/federation/ss-[0-9a-f]{40}$`)),
+				resource.TestMatchResourceAttr(conn, "custom_role_id", regexp.MustCompile(`^ssArmor[0-9a-f]{16}$`)),
+				resource.TestCheckResourceAttr("shieldswarm_gcp_cloud_armor_connection_verification.prod", "status", "active"),
+				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.api", "connector", "gcp-cloud-armor"),
+				resource.TestCheckResourceAttr("shieldswarm_enforcement_point.api", "status", "active"),
+				func(s *terraform.State) error {
+					attrs := s.RootModule().Resources[conn].Primary.Attributes
+					c := fake.connection(attrs["name"])
+					if c.inputs["project-id"] != "example-project" || c.inputs["service-account-email"] != gcpEmail ||
+						c.inputs["workload-identity-provider"] != "projects/123456789012/locations/global/workloadIdentityPools/shieldswarm/providers/shieldswarm-aws" {
+						return fmt.Errorf("prepared with %v", c.inputs)
+					}
+					// The subject and role come from this connection's setup, not another's.
+					session := attrs["trusted_subject"][strings.LastIndex(attrs["trusted_subject"], "/")+1:]
+					if session != "ss-"+strings.Repeat(strings.ReplaceAll(attrs["id"], "-", "")[:20], 2) || attrs["custom_role_id"] != "ssArmor"+session[3:19] {
+						return fmt.Errorf("trust values %q, %q do not belong to %s", attrs["trusted_subject"], attrs["custom_role_id"], attrs["id"])
+					}
+					calls := fake.callsTo("CreateConnectorConnection")
+					if len(calls) != 4 || len(slices.Compact(calls)) != 1 {
+						return fmt.Errorf("want four verification attempts with the same idempotency key, got %v", calls)
+					}
+					return nil
+				},
+			),
+		},
+		// Once verified, ShieldSwarm returns no setup; the trust values the
+		// module uses stay in state, so nothing changes.
+		resource.TestStep{Config: gcpConfig(gcpEmail, false), PlanOnly: true},
+		resource.TestStep{
+			Config: gcpConfig(gcpEmail, true),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(conn, plancheck.ResourceActionUpdate),
+				plancheck.ExpectResourceAction("terraform_data.access", plancheck.ResourceActionNoop),
+				plancheck.ExpectResourceAction("shieldswarm_gcp_cloud_armor_connection_verification.prod", plancheck.ResourceActionNoop),
+			}},
+			Check: resource.TestCheckResourceAttr(conn, "alert_centre_enabled", "true"),
+		},
+	)
+}
+
+func TestGCPVerificationRejectsOtherServiceAccount(t *testing.T) {
+	fake := newFakeAPI()
+	unitTest(t, fake,
+		resource.TestStep{
+			Config:      gcpConfig("other@example-project.iam.gserviceaccount.com", false),
+			ExpectError: regexp.MustCompile(`service_account_email must be\s+` + regexp.QuoteMeta(gcpEmail)),
+		},
+	)
+	if n := len(fake.callsTo("CreateConnectorConnection")); n != 0 {
+		t.Errorf("verification calls = %d, want none for the wrong service account", n)
+	}
+}
+
+func TestGCPVerificationStopsOnCapabilityDenial(t *testing.T) {
+	fake := newFakeAPI()
+	fake.verifyErrors = []error{api.PermissionDeniedError()}
+	unitTest(t, fake, resource.TestStep{
+		Config:      gcpConfig(gcpEmail, false),
+		ExpectError: regexp.MustCompile(`permission denied\s+The service account key`),
+	})
+	if n := len(fake.callsTo("CreateConnectorConnection")); n != 1 {
+		t.Errorf("verification calls = %d, want one", n)
+	}
+}
+
+func TestGCPServiceAccountMustBeInProject(t *testing.T) {
+	config := strings.Replace(gcpConfig(gcpEmail, false), `"shieldswarm-armor@example-project.iam`, `"shieldswarm-armor@other-project.iam`, 1)
+	unitTest(t, newFakeAPI(), resource.TestStep{
+		Config:      config,
+		ExpectError: regexp.MustCompile(`service_account_email must belong to project_id example-project`),
+	})
+}
+
+// Pending and verified connections import with their arguments and trust
+// values, so the plan changes nothing.
+func TestGCPCloudArmorConnectionImport(t *testing.T) {
+	fake := newFakeAPI()
+	config := gcpConfig(gcpEmail, false)
+	connOnly := config[:strings.Index(config, `# Stands in`)]
+	verify := plancheck.ExpectEmptyPlan()
+	unitTest(t, fake,
+		resource.TestStep{Config: connOnly},
+		resource.TestStep{
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
+		resource.TestStep{Config: config},
+		// State keeps the status from preparation until the next refresh.
+		resource.TestStep{
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts", "status", "version"},
+		},
+		resource.TestStep{
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection_verification.prod", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
+		resource.TestStep{
+			ResourceName: "shieldswarm_enforcement_point.api", ImportState: true, ImportStateVerify: true,
+			ImportStateVerifyIgnore: []string{"timeouts"},
+		},
+		resource.TestStep{Config: config, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{verify}}},
+	)
+}
+
+// Importing a verified connection from a platform that hides its setup would
+// plan a replacement, which disconnects every policy, so import refuses.
+func TestGCPCloudArmorImportRefusedWithoutSetup(t *testing.T) {
+	fake := newFakeAPI()
+	config := gcpConfig(gcpEmail, false)
+	unitTest(t, fake,
+		resource.TestStep{Config: config},
+		resource.TestStep{
+			PreConfig:    func() { fake.hideActiveGoogleSetup = true },
+			ResourceName: "shieldswarm_gcp_cloud_armor_connection.prod", ImportState: true,
+			ExpectError: regexp.MustCompile(`ShieldSwarm returned no Google trust setup`),
+		},
+		resource.TestStep{
+			// Without setup the trust values stay in state and nothing changes.
+			Config: config, PlanOnly: true,
+		},
+	)
+}

@@ -1,6 +1,6 @@
 # terraform-provider-shieldswarm
 
-Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. Version 0.1 connects Cloudflare WAF and AWS WAF and chooses which zones and Web ACLs ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage, [docs/guides/import.md](docs/guides/import.md) for bringing existing connections under Terraform, and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
+Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. It connects Cloudflare WAF, AWS WAF and Google Cloud Armor and chooses which zones, Web ACLs and security policies ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage, [docs/guides/import.md](docs/guides/import.md) for bringing existing connections under Terraform, [examples/complete](examples/complete) for a full AWS + Cloudflare setup, and [examples/gcp-cloud-armor](examples/gcp-cloud-armor) for Cloud Armor.
 
 ## Cloudflare API token
 
@@ -34,7 +34,9 @@ variable "cloudflare_api_token" {
 | `shieldswarm_cloudflare_connection` | `CreateConnectorConnection`; `RotateConnectorCredential` when `api_token` changes; `SetConnectorAlertCentre`; destroy disconnects, waits, then deletes |
 | `shieldswarm_aws_waf_connection` | `PrepareConnectorConnection` (manual provisioning); `SetConnectorAlertCentre`; destroy as above |
 | `shieldswarm_aws_waf_connection_verification` | `CreateConnectorConnection` with `role-arn`, retried while the new IAM role propagates; destroy only leaves state |
-| `shieldswarm_enforcement_point` | `CreateConnectorInstallations` then waits for active; `SetEnforcementPointNickname`; destroy removes and waits for removed |
+| `shieldswarm_gcp_cloud_armor_connection` | `PrepareConnectorConnection` with `workload-identity`; reads the trust values from the pending setup; `SetConnectorAlertCentre`; destroy as above |
+| `shieldswarm_gcp_cloud_armor_connection_verification` | `CreateConnectorConnection` with no fields, retried while Google refuses the new trust (a failed precondition, `conflict` in the SDK); destroy only leaves state |
+| `shieldswarm_enforcement_point` | Finds the connection's connector, then `CreateConnectorInstallations` and waits for active; `SetEnforcementPointNickname`; destroy removes and waits for removed |
 
 The provider generates connection and installation UUIDs and saves them to state before the first call, derives idempotency keys from them, retries transient failures with the same key, and sends `expected_version` on updates.
 
@@ -66,7 +68,9 @@ With the complete example, matching IAM roles and policies should import without
 
 ## Pending platform work
 
-The provider needs platform 0.115.0 or later: service account keys on connector RPCs (ENG-701/702), `RotateConnectorCredential` (ENG-703), nicknames on installations and role setup on active AWS connections. The complete example's `shieldswarm/waf-role/aws` module is published by ENG-705.
+The provider needs platform 0.115.0 or later: service account keys on connector RPCs (ENG-701/702), `RotateConnectorCredential` (ENG-703), nicknames on installations and role setup on active AWS connections. The complete example's `shieldswarm/waf-role/aws` module is published by ENG-705. The Cloud Armor example's `shieldswarm/cloud-armor-access/google` module is mirrored from `deploy/integrations/gcp-cloud-armor/terraform` in shieldswarm/platform to shieldswarm/terraform-google-cloud-armor-access.
+
+Importing a verified Cloud Armor connection needs a platform that returns its setup after verification (shieldswarm/platform `feat(regional): return Google trust setup for active Cloud Armor connections`). Against an older platform the provider refuses that import instead of planning a replacement.
 
 ## Release
 

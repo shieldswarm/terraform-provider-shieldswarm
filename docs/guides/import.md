@@ -1,7 +1,7 @@
 ---
 page_title: "Importing existing connections"
 description: |-
-  Bring Cloudflare and AWS WAF connections made in the ShieldSwarm UI under Terraform, with the IAM role that ShieldSwarm assumes.
+  Bring Cloudflare, AWS WAF and Google Cloud Armor connections made in the ShieldSwarm UI under Terraform, with the IAM role that ShieldSwarm assumes.
 ---
 
 # Importing existing connections
@@ -22,6 +22,8 @@ Every ShieldSwarm resource imports either that full name or its UUID form:
 | `shieldswarm_cloudflare_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection_verification` | The same AWS Connection ID or UUID |
+| `shieldswarm_gcp_cloud_armor_connection` | Connection ID, or the connection UUID, while the connection is pending |
+| `shieldswarm_gcp_cloud_armor_connection_verification` | The same Cloud Armor Connection ID or UUID |
 | `shieldswarm_enforcement_point` | Point ID, or `{connection_uuid}/{installation_uuid}` |
 | `module.<name>.aws_iam_role.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}` |
 | `module.<name>.aws_iam_role_policy.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}:ShieldSwarmAWSWAF` |
@@ -29,6 +31,22 @@ Every ShieldSwarm resource imports either that full name or its UUID form:
 A name from another workspace's tenant is rejected, so check the provider's `workspace` if an import fails that way.
 
 Only connections that have enforcement points appear in that sheet. For an AWS connection without any, the connection UUID is the suffix of its IAM role, `ShieldSwarmAWSWAF-{connection_uuid}`, in your AWS account. A Cloudflare connection without enforcement points has no ID shown anywhere in ShieldSwarm; add a zone to it in the UI first, or replace it with a new connection created by Terraform.
+
+### Google Cloud Armor
+
+A Cloud Armor connection, pending or verified, imports with its project, identity and trust values, so the plan changes nothing. Import the module's Google resources too, or Terraform tries to create a pool and service account that already exist. With `project` the project ID, `number` the pool project's number, and the pool, provider, service account and role from the connection:
+
+| Module resource | Import ID |
+| --- | --- |
+| `google_project_service.shieldswarm["<api>"]` | `{project}/<api>`, for each of the six APIs |
+| `google_iam_workload_identity_pool.shieldswarm` | `projects/{number}/locations/global/workloadIdentityPools/{pool}` |
+| `google_iam_workload_identity_pool_provider.shieldswarm` | `projects/{number}/locations/global/workloadIdentityPools/{pool}/providers/{provider}` |
+| `google_service_account.shieldswarm` | `projects/{project}/serviceAccounts/{service_account_email}` |
+| `google_project_iam_custom_role.shieldswarm` | `projects/{project}/roles/{custom_role_id}` |
+| `google_project_iam_member.shieldswarm` | `{project} projects/{project}/roles/{custom_role_id} serviceAccount:{service_account_email}` |
+| `google_service_account_iam_member.shieldswarm` | `projects/{project}/serviceAccounts/{service_account_email} roles/iam.workloadIdentityUser principal://iam.googleapis.com/projects/{number}/locations/global/workloadIdentityPools/{pool}/subject/{trusted_subject}` |
+
+Older ShieldSwarm versions return no trust setup once a connection is verified. The provider then refuses to import it, because the plan would replace the connection and disconnect its policies. Import its verification and enforcement points instead.
 
 ## Write the import blocks
 

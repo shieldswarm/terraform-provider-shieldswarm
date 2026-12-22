@@ -17,7 +17,11 @@ import (
 const (
 	ConnectorCloudflare = "cloudflare-waf"
 	ConnectorAWSWAF     = "aws-waf"
+	ConnectorGCPArmor   = "gcp-cloud-armor"
 )
+
+// Connectors lists every connector the provider manages.
+var Connectors = []string{ConnectorCloudflare, ConnectorAWSWAF, ConnectorGCPArmor}
 
 type (
 	Connection                 = integration.ConnectorConnection
@@ -152,6 +156,11 @@ func IsAWSRoleTrustFailure(err error) bool {
 	reason, _, _ := strings.Cut(e.Message, ";")
 	return e.Code == shieldswarm.ErrorCodePermissionDenied && reason == "AWS role trust verification failed"
 }
+
+// IsGoogleTrustPending identifies a Google refusal during Cloud Armor
+// verification, which lasts while Google propagates new IAM grants. The API
+// reports it as a failed precondition, which SDK v0.1.0 maps to conflict.
+func IsGoogleTrustPending(err error) bool { return IsConflict(err) }
 
 // IsUnavailable reports a transient failure that is safe to retry with the
 // same idempotency key.

@@ -12,3 +12,11 @@ resource "shieldswarm_enforcement_point" "checkout" {
   resource_id     = aws_wafv2_web_acl.checkout.arn
   nickname        = "checkout-prod"
 }
+
+# A Google Cloud Armor security policy, by name. Reference the verification so
+# the policy is added only once Google trusts ShieldSwarm.
+resource "shieldswarm_enforcement_point" "api" {
+  connection_name = shieldswarm_gcp_cloud_armor_connection_verification.prod.connection_name
+  resource_id     = google_compute_security_policy.api.name
+  nickname        = "api-prod"
+}
