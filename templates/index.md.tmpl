@@ -1,12 +1,12 @@
 ---
 page_title: "ShieldSwarm Provider"
 description: |-
-  Connect Cloudflare WAF and AWS WAF to ShieldSwarm and choose which zones and Web ACLs it protects.
+  Connect Cloudflare WAF, AWS WAF and Google Cloud Armor to ShieldSwarm and choose which zones, Web ACLs and security policies it protects.
 ---
 
 # ShieldSwarm Provider
 
-Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones, AWS WAF Web ACLs and Google Cloud Armor security policies it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
 
 Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
 
@@ -14,7 +14,7 @@ Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api
 
 {{ tffile "examples/provider/provider.tf" }}
 
-## Onboarding Cloudflare and AWS WAF
+## Onboarding Cloudflare, AWS WAF and Google Cloud Armor
 
 Each resource is one ShieldSwarm object:
 
@@ -23,11 +23,23 @@ Each resource is one ShieldSwarm object:
 | `shieldswarm_cloudflare_connection` | Connects a Cloudflare account with a scoped API token. |
 | `shieldswarm_aws_waf_connection` | Prepares an AWS connection and returns the trusted principal and external ID for the IAM role. |
 | `shieldswarm_aws_waf_connection_verification` | Verifies the role and activates the AWS connection. |
-| `shieldswarm_enforcement_point` | Adds one zone or Web ACL. |
+| `shieldswarm_gcp_cloud_armor_connection` | Prepares a Google Cloud Armor connection for one project and returns the trust values for Google. |
+| `shieldswarm_gcp_cloud_armor_connection_verification` | Verifies the Google trust and activates the Cloud Armor connection. |
+| `shieldswarm_enforcement_point` | Adds one zone, Web ACL or Cloud Armor policy. |
 
 AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
 
 {{ tffile "examples/complete/main.tf" }}
+
+## Google Cloud Armor
+
+Google Cloud Armor follows the same steps as AWS. ShieldSwarm reaches Google through Workload Identity Federation: Google trusts only this connection's ShieldSwarm session and lets it act as a dedicated service account, so there is no service account key. Terraform prepares the connection, creates the Google side with the [`shieldswarm/cloud-armor-access/google`](https://registry.terraform.io/modules/shieldswarm/cloud-armor-access/google) module, verifies, then adds policies by name. Use one connection per project.
+
+{{ tffile "examples/gcp-cloud-armor/main.tf" }}
+
+The module creates a workload identity pool and AWS provider, a service account, a custom role with seven Cloud Armor permissions, two grants, and enables six Google APIs, which it never disables. The Terraform runner needs Workload Identity Pool Admin, Service Account Admin, Role Administrator and Project IAM Admin on the project, plus Service Usage Admin unless `manage_google_apis = false`; the project Owner role covers all of them. Google can take a few minutes to apply new grants, so verification retries for up to ten minutes; set `timeouts { create = "..." }` on the verification to wait longer.
+
+ShieldSwarm returns a Cloud Armor connection's trust values only until it is verified. The provider keeps them in state, so keep that state: a verified connection cannot be imported. Import its enforcement points instead, or replace the connection with one Terraform creates.
 
 ## AWS permissions for the Terraform runner
 
@@ -90,7 +102,7 @@ You can create the token with `cloudflare_api_token` instead. This has two costs
 
 ## Keep ShieldSwarm's rules when you manage your WAF with Terraform
 
-ShieldSwarm writes its rules into your Cloudflare zone ruleset and AWS Web ACL. Terraform's `cloudflare_ruleset` and `aws_wafv2_web_acl` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
+ShieldSwarm writes its rules into your Cloudflare zone ruleset, AWS Web ACL and Cloud Armor policy. Terraform's `cloudflare_ruleset`, `aws_wafv2_web_acl` and `google_compute_security_policy` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
 
 ```terraform
 resource "aws_wafv2_web_acl" "checkout" {
@@ -106,11 +118,18 @@ resource "cloudflare_ruleset" "zone_waf" {
     ignore_changes = [rules]
   }
 }
+
+resource "google_compute_security_policy" "api" {
+  # ...
+  lifecycle {
+    ignore_changes = [rule]
+  }
+}
 ```
 
 ## Destroying resources removes protection
 
-Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone or Web ACL. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone or Web ACL it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
+Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone, Web ACL or policy. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone, Web ACL or policy it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
 
 ## Retries and concurrent changes
 

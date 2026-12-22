@@ -96,12 +96,25 @@ func (f *fakeAPI) PrepareConnectorConnection(_ context.Context, p api.PrepareCon
 	if v, ok := f.replay(p.IdempotencyKey); ok {
 		return cp(*v.(*api.Connection)), nil
 	}
-	if p.ConnectorID != api.ConnectorAWSWAF || p.AuthenticationMethodID != "assume-role" || f.connections[p.Name] != nil {
-		return nil, &api.Error{Code: "invalid_argument", Message: "bad prepare"}
-	}
 	fields := map[string]string{}
 	for _, v := range p.Values {
 		fields[v.FieldID] = v.Value
+	}
+	if p.ConnectorID == api.ConnectorGCPArmor && p.AuthenticationMethodID == "workload-identity" && f.connections[p.Name] == nil {
+		if len(fields) != 3 || fields["project-id"] == "" || fields["workload-identity-provider"] == "" || fields["service-account-email"] == "" {
+			return nil, &api.Error{Code: "invalid_argument", Message: "bad federation fields"}
+		}
+		c := &fakeConnection{connector: p.ConnectorID, conn: api.Connection{
+			Name: p.Name, DisplayName: p.DisplayName, AuthenticationMethodID: p.AuthenticationMethodID,
+			Status: api.ConnectionPending, Version: 1, AlertCentreEnabled: p.AlertCentreEnabled,
+		}, inputs: map[string]any{"project-id": fields["project-id"], "workload-identity-provider": fields["workload-identity-provider"], "service-account-email": fields["service-account-email"]}}
+		f.connections[p.Name] = c
+		out := f.view(c)
+		f.replies[p.IdempotencyKey] = out
+		return cp(*out), nil
+	}
+	if p.ConnectorID != api.ConnectorAWSWAF || p.AuthenticationMethodID != "assume-role" || f.connections[p.Name] != nil {
+		return nil, &api.Error{Code: "invalid_argument", Message: "bad prepare"}
 	}
 	if fields["provisioning-method"] != "manual" {
 		return nil, &api.Error{Code: "invalid_argument", Message: "provisioning-method must be manual"}
@@ -141,7 +154,48 @@ func (f *fakeAPI) view(c *fakeConnection) *api.Connection {
 		setup.Instructions = []api.SetupSection{{Title: "Manual / Terraform instructions", Values: []api.SetupValue{{Label: "Terraform inputs", Value: string(inputs)}}}}
 		out.RoleSetup = setup
 	}
+	// Like the platform, Cloud Armor setup is shown only while pending.
+	if c.connector == api.ConnectorGCPArmor && c.conn.Status == api.ConnectionPending {
+		out.RoleSetup = &api.RoleSetup{Instructions: googleSetupInstructions(c)}
+	}
 	return &out
+}
+
+// googleSetupInstructions renders the setup the way the platform's
+// FederationSetup does, including the terraform.tfvars layout.
+func googleSetupInstructions(c *fakeConnection) []api.SetupSection {
+	id := c.conn.Name[strings.LastIndex(c.conn.Name, "/")+1:]
+	session := "ss-" + strings.Repeat(strings.ReplaceAll(id, "-", "")[:20], 2)
+	subject := "arn:aws:sts::999999999999:assumed-role/federation/" + session
+	provider := strings.Split(c.inputs["workload-identity-provider"].(string), "/")
+	email := c.inputs["service-account-email"].(string)
+	tfvars := "# Project-specific inputs for one ShieldSwarm Cloud Armor connection.\n"
+	for _, kv := range [][2]string{
+		{"project_id", c.inputs["project-id"].(string)},
+		{"service_account_id", email[:strings.Index(email, "@")]},
+		{"workload_identity_pool_project", provider[1]},
+		{"workload_identity_pool_id", provider[5]},
+		{"workload_identity_pool_provider_id", provider[7]},
+		{"custom_role_id", "ssArmor" + session[3:19]},
+		{"connection_subject", session},
+		{"connection_fingerprint", "0123"},
+	} {
+		tfvars += fmt.Sprintf("%-34s = %q\n", kv[0], kv[1])
+	}
+	tfvars += fmt.Sprintf("\n# Set false if another team enables Google APIs for this project.\n%-34s = true\n", "manage_google_apis")
+	return []api.SetupSection{
+		{Title: "Configure Google trust", Values: []api.SetupValue{
+			{Label: "AWS account", Value: "999999999999"},
+			{Label: "AWS role", Value: "arn:aws:iam::999999999999:role/federation"},
+			{Label: "Attribute mapping", Value: "google.subject = assertion.arn"},
+			{Label: "Attribute condition", Value: "assertion.arn == '" + subject + "'"},
+			{Label: "Service account trust member", Value: "principal://iam.googleapis.com/" + strings.Join(provider[:6], "/") + "/subject/" + subject},
+		}},
+		{Title: "Apply scoped access", Values: []api.SetupValue{
+			{Label: "Terraform configuration", Value: "{}"},
+			{Label: "Terraform variables", Value: tfvars},
+		}},
+	}
 }
 
 func (f *fakeAPI) CreateConnectorConnection(_ context.Context, p api.CreateConnectionParams) (*api.Connection, error) {
@@ -180,6 +234,24 @@ func (f *fakeAPI) CreateConnectorConnection(_ context.Context, p api.CreateConne
 		if c.conn.Status == api.ConnectionPending {
 			c.conn.Status, c.conn.Version, c.roleARN = api.ConnectionActive, c.conn.Version+1, string(p.FieldValues[0].Value)
 		}
+		out = f.view(c)
+	case api.ConnectorGCPArmor:
+		c := f.connections[p.Name]
+		if c == nil || c.connector != p.ConnectorID {
+			return nil, api.NotFoundError()
+		}
+		if p.AuthenticationMethodID != "workload-identity" || len(p.FieldValues) != 0 || p.DisplayName != c.conn.DisplayName {
+			return nil, &api.Error{Code: "invalid_argument", Message: "bad verification"}
+		}
+		if c.conn.Status != api.ConnectionPending {
+			return nil, api.ConflictError("connection is " + c.conn.Status.String())
+		}
+		if len(f.verifyErrors) > 0 {
+			err := f.verifyErrors[0]
+			f.verifyErrors = f.verifyErrors[1:]
+			return nil, err
+		}
+		c.conn.Status, c.conn.Version = api.ConnectionActive, c.conn.Version+1
 		out = f.view(c)
 	default:
 		return nil, &api.Error{Code: "invalid_argument", Message: "unknown connector"}

@@ -1,7 +1,7 @@
 ---
 page_title: "Importing existing connections"
 description: |-
-  Bring Cloudflare and AWS WAF connections made in the ShieldSwarm UI under Terraform, with the IAM role that ShieldSwarm assumes.
+  Bring Cloudflare, AWS WAF and Google Cloud Armor connections made in the ShieldSwarm UI under Terraform, with the IAM role that ShieldSwarm assumes.
 ---
 
 # Importing existing connections
@@ -22,6 +22,8 @@ Every ShieldSwarm resource imports either that full name or its UUID form:
 | `shieldswarm_cloudflare_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection_verification` | The same AWS Connection ID or UUID |
+| `shieldswarm_gcp_cloud_armor_connection` | Connection ID, or the connection UUID, while the connection is pending |
+| `shieldswarm_gcp_cloud_armor_connection_verification` | The same Cloud Armor Connection ID or UUID |
 | `shieldswarm_enforcement_point` | Point ID, or `{connection_uuid}/{installation_uuid}` |
 | `module.<name>.aws_iam_role.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}` |
 | `module.<name>.aws_iam_role_policy.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}:ShieldSwarmAWSWAF` |
@@ -29,6 +31,10 @@ Every ShieldSwarm resource imports either that full name or its UUID form:
 A name from another workspace's tenant is rejected, so check the provider's `workspace` if an import fails that way.
 
 Only connections that have enforcement points appear in that sheet. For an AWS connection without any, the connection UUID is the suffix of its IAM role, `ShieldSwarmAWSWAF-{connection_uuid}`, in your AWS account. A Cloudflare connection without enforcement points has no ID shown anywhere in ShieldSwarm; add a zone to it in the UI first, or replace it with a new connection created by Terraform.
+
+### Google Cloud Armor
+
+ShieldSwarm returns a Cloud Armor connection's trust values only until it is verified, so a verified Cloud Armor connection made in the UI cannot be imported. Import its verification and enforcement points to manage the policies with Terraform, or create a replacement connection with Terraform and move the policies to it. A connection that is still pending imports with all its values; import the module's Google resources with the IDs the `google` provider documents.
 
 ## Write the import blocks
 
