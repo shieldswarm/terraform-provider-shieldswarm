@@ -51,7 +51,7 @@ func (p *shieldswarmProvider) Metadata(_ context.Context, _ provider.MetadataReq
 
 func (p *shieldswarmProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Connects WAF accounts to ShieldSwarm and chooses which zones and Web ACLs it protects.",
+		Description: "Connects WAF accounts to ShieldSwarm and chooses which zones, Web ACLs and WAF policies it protects.",
 		Attributes: map[string]schema.Attribute{
 			"api_key": schema.StringAttribute{
 				Optional:    true,
@@ -116,6 +116,7 @@ func (p *shieldswarmProvider) Resources(context.Context) []func() resource.Resou
 		newCloudflareConnectionResource,
 		newAWSWAFConnectionResource,
 		newAWSWAFConnectionVerificationResource,
+		newAzureWAFConnectionResource,
 		newEnforcementPointResource,
 	}
 }

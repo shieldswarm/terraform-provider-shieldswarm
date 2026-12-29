@@ -21,7 +21,7 @@ type fakeAPI struct {
 	replies       map[string]any  // idempotency key -> first reply
 	calls         []string        // "Method key"
 	failNext      map[string]int  // method -> transient failures to inject
-	verifyErrors  []error         // consecutive AWS verification responses before success
+	verifyErrors  []error         // consecutive AWS or Azure verification responses before success
 	denied        map[string]bool // methods the service account key may not call
 }
 
@@ -181,6 +181,27 @@ func (f *fakeAPI) CreateConnectorConnection(_ context.Context, p api.CreateConne
 			c.conn.Status, c.conn.Version, c.roleARN = api.ConnectionActive, c.conn.Version+1, string(p.FieldValues[0].Value)
 		}
 		out = f.view(c)
+	case api.ConnectorAzureWAF:
+		fields := map[string]string{}
+		for _, v := range p.FieldValues {
+			fields[v.FieldID] = string(v.Value)
+		}
+		if p.AuthenticationMethodID != "credentials" || len(p.FieldValues) != 5 || len(fields) != 5 || f.connections[p.Name] != nil {
+			return nil, &api.Error{Code: "invalid_argument", Message: "bad create"}
+		}
+		if len(f.verifyErrors) > 0 {
+			err := f.verifyErrors[0]
+			f.verifyErrors = f.verifyErrors[1:]
+			return nil, err
+		}
+		c := &fakeConnection{connector: p.ConnectorID, token: fields["client-secret"], generations: 1, conn: api.Connection{
+			Name: p.Name, DisplayName: p.DisplayName, AuthenticationMethodID: "credentials", Status: api.ConnectionActive, Version: 1, AlertCentreEnabled: p.AlertCentreEnabled,
+		}, inputs: map[string]any{}}
+		for _, k := range []string{"subscription-id", "resource-group", "directory-id", "client-id"} {
+			c.inputs[k] = fields[k]
+		}
+		f.connections[p.Name] = c
+		out = f.view(c)
 	default:
 		return nil, &api.Error{Code: "invalid_argument", Message: "unknown connector"}
 	}
@@ -276,7 +297,8 @@ func (f *fakeAPI) CreateConnectorInstallations(_ context.Context, p api.CreateIn
 	}
 	var out []api.InstallationResult
 	for _, in := range p.Installations {
-		if strings.HasPrefix(in.ResourceID, "denied") {
+		// Like the platform, accept an Azure policy only by the exact ID Azure lists.
+		if strings.HasPrefix(in.ResourceID, "denied") || (p.ConnectorID == api.ConnectorAzureWAF && !strings.Contains(in.ResourceID, "/resourceGroups/shop-prod/providers/Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/")) {
 			out = append(out, api.InstallationResult{ResourceID: in.ResourceID, Failure: 4})
 			continue
 		}
@@ -353,6 +375,9 @@ func (f *fakeAPI) RotateConnectorCredential(_ context.Context, p api.RotateCrede
 	c := f.connections[p.Name]
 	if c == nil {
 		return nil, api.NotFoundError()
+	}
+	if c.connector == api.ConnectorAzureWAF {
+		return nil, &api.Error{Code: "unknown", Message: "connector does not support credential rotation"}
 	}
 	if c.conn.Version != p.ExpectedVersion {
 		return nil, api.ConflictError("version mismatch")

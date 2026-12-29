@@ -12,3 +12,11 @@ resource "shieldswarm_enforcement_point" "checkout" {
   resource_id     = aws_wafv2_web_acl.checkout.arn
   nickname        = "checkout-prod"
 }
+
+# An Azure Application Gateway WAF policy in the connection's resource group.
+# Pass the policy's ID, not the gateway's; Front Door policies are not supported.
+resource "shieldswarm_enforcement_point" "shop" {
+  connection_name = shieldswarm_azure_waf_connection.shop.name
+  resource_id     = azurerm_web_application_firewall_policy.shop.id
+  nickname        = "shop-prod"
+}
