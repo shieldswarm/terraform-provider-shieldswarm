@@ -329,7 +329,7 @@ func (r *enforcementPointResource) ImportState(ctx context.Context, req resource
 
 const azurePolicyHint = "ShieldSwarm adds an Azure policy only when it is an Application Gateway WAF policy in the connection's resource group, " +
 	"is enabled, has provisioned successfully and is attached to an Application Gateway, listener or path rule. " +
-	"If it is all of these, check that the resource group in resource_id uses the casing Azure shows."
+	"If it is all of these, check that the resource group and policy name in resource_id use the casing Azure shows."
 
 var azurePolicyName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 

@@ -163,7 +163,7 @@ import {
 		},
 		// A later scope change still replaces the connection.
 		resource.TestStep{
-			Config: strings.Replace(azureConfig("ui-secret", false, azurermPolicyID), `"shop-prod"`, `"shop-staging"`, 1),
+			Config: strings.ReplaceAll(azureConfig("ui-secret", false, azurermPolicyID), "shop-prod", "shop-staging"),
 			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 				plancheck.ExpectResourceAction(azureConn, plancheck.ResourceActionDestroyBeforeCreate),
 			}},

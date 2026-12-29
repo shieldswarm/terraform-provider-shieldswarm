@@ -297,8 +297,10 @@ func (f *fakeAPI) CreateConnectorInstallations(_ context.Context, p api.CreateIn
 	}
 	var out []api.InstallationResult
 	for _, in := range p.Installations {
-		// Like the platform, accept an Azure policy only by the exact ID Azure lists.
-		if strings.HasPrefix(in.ResourceID, "denied") || (p.ConnectorID == api.ConnectorAzureWAF && !strings.Contains(in.ResourceID, "/resourceGroups/shop-prod/providers/Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/")) {
+		// Like the platform, accept an Azure policy only by the exact ID Azure
+		// lists, in the connection's subscription and resource group.
+		azureScope := fmt.Sprintf("/subscriptions/%s/resourceGroups/%s/providers/Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/", c.inputs["subscription-id"], c.inputs["resource-group"])
+		if strings.HasPrefix(in.ResourceID, "denied") || (p.ConnectorID == api.ConnectorAzureWAF && !strings.HasPrefix(in.ResourceID, azureScope)) {
 			out = append(out, api.InstallationResult{ResourceID: in.ResourceID, Failure: 4})
 			continue
 		}

@@ -101,6 +101,6 @@ Terraform cannot read a Cloudflare connection's API token back, so after import 
 
 ### Azure connection adoption
 
-ShieldSwarm does not return an Azure connection's subscription, resource group, app IDs or client secret, so Terraform cannot check them on import. The first apply after import records the configured values as an in-place update without sending anything to ShieldSwarm. Make sure they match the connection in the UI: a later change to any of them replaces the connection. An imported Azure policy keeps the casing of `resource_id` from your configuration; the provider compares Azure IDs case-insensitively.
+ShieldSwarm does not return an Azure connection's subscription, resource group, app IDs or client secret, so Terraform cannot check them on import. The first apply after import records the configured values as an in-place update without sending anything to ShieldSwarm. Make sure they match the connection in the UI: a later change to the subscription, resource group, tenant ID or client ID replaces the connection. A later change to `client_secret` plans an update that fails without changing the connection, because ShieldSwarm cannot rotate Azure secrets in place yet. An imported Azure policy keeps the casing of `resource_id` from your configuration; the provider compares Azure IDs case-insensitively.
 
 After applying the reviewed imports, run `terraform plan -detailed-exitcode` again. Expect exit code 0 and no changes.
