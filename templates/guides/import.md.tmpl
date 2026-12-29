@@ -22,6 +22,7 @@ Every ShieldSwarm resource imports either that full name or its UUID form:
 | `shieldswarm_cloudflare_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_aws_waf_connection_verification` | The same AWS Connection ID or UUID |
+| `shieldswarm_azure_waf_connection` | Connection ID, or the connection UUID |
 | `shieldswarm_enforcement_point` | Point ID, or `{connection_uuid}/{installation_uuid}` |
 | `module.<name>.aws_iam_role.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}` |
 | `module.<name>.aws_iam_role_policy.connection` | `ShieldSwarmAWSWAF-{aws_connection_uuid}:ShieldSwarmAWSWAF` |
@@ -97,5 +98,9 @@ If you previously applied the example with a sensitive policy, switching to this
 ### Cloudflare token resend
 
 Terraform cannot read a Cloudflare connection's API token back, so after import it cannot tell whether `api_token` matches the stored one. The first apply after import sends the configured token once, as an in-place rotation. Zones stay protected throughout, and later applies send it only when it changes.
+
+### Azure connection adoption
+
+ShieldSwarm does not return an Azure connection's subscription, resource group, app IDs or client secret, so Terraform cannot check them on import. The first apply after import records the configured values as an in-place update without sending anything to ShieldSwarm. Make sure they match the connection in the UI: a later change to the subscription, resource group, tenant ID or client ID replaces the connection. A later change to `client_secret` plans an update that fails without changing the connection, because ShieldSwarm cannot rotate Azure secrets in place yet. An imported Azure policy keeps the casing of `resource_id` from your configuration; the provider compares Azure IDs case-insensitively.
 
 After applying the reviewed imports, run `terraform plan -detailed-exitcode` again. Expect exit code 0 and no changes.

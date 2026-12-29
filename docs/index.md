@@ -1,14 +1,14 @@
 ---
 page_title: "ShieldSwarm Provider"
 description: |-
-  Connect Cloudflare WAF and AWS WAF to ShieldSwarm and choose which zones and Web ACLs it protects.
+  Connect Cloudflare WAF, AWS WAF and Azure Application Gateway WAF to ShieldSwarm and choose which zones, Web ACLs and WAF policies it protects.
 ---
 
 # ShieldSwarm Provider
 
-Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones and AWS WAF Web ACLs it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
+Connect your WAF accounts to ShieldSwarm and choose which Cloudflare zones, AWS WAF Web ACLs and Azure Application Gateway WAF policies it protects. The only step in the ShieldSwarm UI is creating a service account key. The service account needs only the **Enforcement points: Write** capability; it does not need an admin role.
 
-Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` is a write-only argument.
+Requires Terraform 1.11 or later, because `shieldswarm_cloudflare_connection.api_token` and `shieldswarm_azure_waf_connection.client_secret` are write-only arguments.
 
 ## Example Usage
 
@@ -33,7 +33,7 @@ variable "shieldswarm_api_key" {
 }
 ```
 
-## Onboarding Cloudflare and AWS WAF
+## Onboarding Cloudflare, AWS WAF and Azure
 
 Each resource is one ShieldSwarm object:
 
@@ -42,7 +42,8 @@ Each resource is one ShieldSwarm object:
 | `shieldswarm_cloudflare_connection` | Connects a Cloudflare account with a scoped API token. |
 | `shieldswarm_aws_waf_connection` | Prepares an AWS connection and returns the trusted principal and external ID for the IAM role. |
 | `shieldswarm_aws_waf_connection_verification` | Verifies the role and activates the AWS connection. |
-| `shieldswarm_enforcement_point` | Adds one zone or Web ACL. |
+| `shieldswarm_azure_waf_connection` | Connects one Azure resource group with an app registration and client secret. |
+| `shieldswarm_enforcement_point` | Adds one zone, Web ACL or Application Gateway WAF policy. |
 
 AWS takes two resources because the role's trust policy needs the external ID ShieldSwarm generates, and ShieldSwarm can only verify the role once it exists. Terraform orders the steps for you: prepare, create the role with the [`shieldswarm/waf-role/aws`](https://registry.terraform.io/modules/shieldswarm/waf-role/aws) module, verify, then add Web ACLs. Pass the same `permission_profile` value to the connection and the module.
 
@@ -155,6 +156,76 @@ resource "shieldswarm_enforcement_point" "checkout" {
 #   }
 # }
 ```
+
+## Onboarding Azure Application Gateway WAF
+
+ShieldSwarm supports Application Gateway WAF policies (the WAF_v2 tier), not Azure Front Door. A connection covers one resource group: ShieldSwarm signs in as a dedicated app registration's service principal with a client secret, and needs a role on that resource group with the permissions below. Add each WAF policy as a `shieldswarm_enforcement_point`, using the policy's resource ID, such as `azurerm_web_application_firewall_policy.shop.id` or the gateway's `firewall_policy_id`; the gateway's own ID is rejected.
+
+```terraform
+# A dedicated app registration whose service principal ShieldSwarm signs in as.
+resource "azuread_application" "shieldswarm" {
+  display_name = "ShieldSwarm WAF"
+}
+
+resource "azuread_service_principal" "shieldswarm" {
+  client_id = azuread_application.shieldswarm.client_id
+}
+
+data "azurerm_client_config" "current" {}
+
+data "azurerm_resource_group" "shop" {
+  name = "shop-prod"
+}
+
+# Only the permissions ShieldSwarm asks for, scoped to one resource group.
+resource "azurerm_role_definition" "shieldswarm" {
+  name  = "ShieldSwarm Application Gateway WAF"
+  scope = data.azurerm_resource_group.shop.id
+
+  permissions {
+    actions = [
+      "Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/read",
+      "Microsoft.Network/ApplicationGatewayWebApplicationFirewallPolicies/write",
+      "Microsoft.Network/locations/operations/read",
+      "Microsoft.Insights/logs/*/read",
+      "Microsoft.Insights/diagnosticSettings/read",
+    ]
+  }
+
+  assignable_scopes = [data.azurerm_resource_group.shop.id]
+}
+
+resource "azurerm_role_assignment" "shieldswarm" {
+  scope              = data.azurerm_resource_group.shop.id
+  role_definition_id = azurerm_role_definition.shieldswarm.role_definition_resource_id
+  principal_id       = azuread_service_principal.shieldswarm.object_id
+}
+
+# Create the client secret once, store it in Key Vault and read it
+# ephemerally, so it never reaches plan or state. Pin the version: ShieldSwarm
+# cannot rotate Azure secrets in place yet.
+ephemeral "azurerm_key_vault_secret" "shieldswarm" { # azurerm >= 4.11.0
+  name         = "shieldswarm-client-secret"
+  key_vault_id = var.key_vault_id
+  version      = var.client_secret_version
+}
+
+resource "shieldswarm_azure_waf_connection" "shop" {
+  display_name    = "Azure shop-prod"
+  subscription_id = data.azurerm_client_config.current.subscription_id
+  resource_group  = data.azurerm_resource_group.shop.name
+  tenant_id       = data.azurerm_client_config.current.tenant_id
+  client_id       = azuread_application.shieldswarm.client_id
+  client_secret   = ephemeral.azurerm_key_vault_secret.shieldswarm.value
+
+  # ShieldSwarm verifies access when it connects.
+  depends_on = [azurerm_role_assignment.shieldswarm]
+}
+```
+
+A policy can become an enforcement point only when it is in the connection's resource group, is enabled, has provisioned successfully and is attached to an Application Gateway, listener or path rule. Blocking Shields also need the policy in Prevention mode. Policies in other resource groups need another connection.
+
+A new client secret or role assignment can take a few minutes to reach Azure Resource Manager. The provider retries the connection until its create timeout, five minutes by default. ShieldSwarm cannot rotate an Azure client secret in place yet: a changed `client_secret` fails at apply and leaves the connection unchanged, so give the secret a long enough expiry and keep it valid.
 
 ## AWS permissions for the Terraform runner
 
@@ -294,7 +365,7 @@ resource "shieldswarm_enforcement_point" "www" {
 
 ## Keep ShieldSwarm's rules when you manage your WAF with Terraform
 
-ShieldSwarm writes its rules into your Cloudflare zone ruleset and AWS Web ACL. Terraform's `cloudflare_ruleset` and `aws_wafv2_web_acl` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
+ShieldSwarm writes its rules into your Cloudflare zone ruleset, AWS Web ACL and Azure WAF policy's custom rules. Terraform's `cloudflare_ruleset`, `aws_wafv2_web_acl` and `azurerm_web_application_firewall_policy` own the whole rule list, so if you manage those resources with Terraform, each apply deletes ShieldSwarm's rules until ShieldSwarm adds them back. Ignore rule changes on those resources:
 
 ```terraform
 resource "aws_wafv2_web_acl" "checkout" {
@@ -310,11 +381,18 @@ resource "cloudflare_ruleset" "zone_waf" {
     ignore_changes = [rules]
   }
 }
+
+resource "azurerm_web_application_firewall_policy" "shop" {
+  # ...
+  lifecycle {
+    ignore_changes = [custom_rules]
+  }
+}
 ```
 
 ## Destroying resources removes protection
 
-Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone or Web ACL. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone or Web ACL it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
+Destroying a `shieldswarm_enforcement_point` removes ShieldSwarm's rules from that zone, Web ACL or policy. Destroying a connection disconnects the account and removes ShieldSwarm's rules from every zone, Web ACL or policy it connected. Terraform waits until the teardown finishes; set `timeouts { delete = "..." }` to wait longer.
 
 ## Retries and concurrent changes
 

@@ -627,6 +627,11 @@ func TestAWSVerificationTimeoutPreservesLastError(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || strings.Count(err.Error(), "verify-request") != 1 {
 			t.Fatalf("want timeout with the last request ID once, got %v", err)
 		}
+		// Diagnostics classify the last error after a timeout, such as the
+		// Azure verification hint.
+		if !api.IsAWSRoleTrustFailure(err) {
+			t.Fatalf("last error lost from the chain: %v", err)
+		}
 	})
 }
 

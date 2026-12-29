@@ -132,7 +132,8 @@ func retryWhen[T any](ctx context.Context, interval time.Duration, retryable fun
 		}
 		select {
 		case <-ctx.Done():
-			return v, fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
+			// Keep both in the chain, so callers can still classify the last error.
+			return v, fmt.Errorf("%w (last error: %w)", ctx.Err(), err)
 		case <-time.After(interval):
 		}
 	}

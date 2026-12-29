@@ -1,6 +1,6 @@
 # terraform-provider-shieldswarm
 
-Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. Version 0.1 connects Cloudflare WAF and AWS WAF and chooses which zones and Web ACLs ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage, [docs/guides/import.md](docs/guides/import.md) for bringing existing connections under Terraform, and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
+Terraform provider for ShieldSwarm, published as `shieldswarm/shieldswarm`. It connects Cloudflare WAF, AWS WAF and Azure Application Gateway WAF, and chooses which zones, Web ACLs and WAF policies ShieldSwarm protects. See [docs/index.md](docs/index.md) for usage, [docs/guides/import.md](docs/guides/import.md) for bringing existing connections under Terraform, and [examples/complete](examples/complete) for a full AWS + Cloudflare setup.
 
 ## Cloudflare API token
 
@@ -34,6 +34,7 @@ variable "cloudflare_api_token" {
 | `shieldswarm_cloudflare_connection` | `CreateConnectorConnection`; `RotateConnectorCredential` when `api_token` changes; `SetConnectorAlertCentre`; destroy disconnects, waits, then deletes |
 | `shieldswarm_aws_waf_connection` | `PrepareConnectorConnection` (manual provisioning); `SetConnectorAlertCentre`; destroy as above |
 | `shieldswarm_aws_waf_connection_verification` | `CreateConnectorConnection` with `role-arn`, retried while the new IAM role propagates; destroy only leaves state |
+| `shieldswarm_azure_waf_connection` | `CreateConnectorConnection` with `credentials`, retried while a new secret or role assignment propagates; `RotateConnectorCredential` when `client_secret` changes (unsupported for Azure in platform 0.125); `SetConnectorAlertCentre`; destroy as above |
 | `shieldswarm_enforcement_point` | `CreateConnectorInstallations` then waits for active; `SetEnforcementPointNickname`; destroy removes and waits for removed |
 
 The provider generates connection and installation UUIDs and saves them to state before the first call, derives idempotency keys from them, retries transient failures with the same key, and sends `expected_version` on updates.
@@ -67,6 +68,8 @@ With the complete example, matching IAM roles and policies should import without
 ## Pending platform work
 
 The provider needs platform 0.115.0 or later: service account keys on connector RPCs (ENG-701/702), `RotateConnectorCredential` (ENG-703), nicknames on installations and role setup on active AWS connections. The complete example's `shieldswarm/waf-role/aws` module is published by ENG-705.
+
+`shieldswarm_azure_waf_connection` also needs the platform to accept service account keys on the `azure-appgw-waf` connector; platform 0.125.1 accepts them only for `cloudflare-waf` and `aws-waf`. Rotating an Azure client secret in place needs `RotateConnectorCredential` support for that connector.
 
 ## Release
 

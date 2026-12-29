@@ -17,6 +17,7 @@ import (
 const (
 	ConnectorCloudflare = "cloudflare-waf"
 	ConnectorAWSWAF     = "aws-waf"
+	ConnectorAzureWAF   = "azure-appgw-waf"
 )
 
 type (
@@ -151,6 +152,22 @@ func IsAWSRoleTrustFailure(err error) bool {
 	}
 	reason, _, _ := strings.Cut(e.Message, ";")
 	return e.Code == shieldswarm.ErrorCodePermissionDenied && reason == "AWS role trust verification failed"
+}
+
+// IsAzureVerificationFailure identifies the platform's response when it cannot
+// read WAF policies with the Azure credentials. A new client secret or role
+// assignment can take minutes to propagate, so it may succeed on retry. The
+// platform returns the same opaque failure for a wrong secret or missing role.
+func IsAzureVerificationFailure(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Code == shieldswarm.ErrorCodeConflict && e.Message == "connector state conflicts with request"
+}
+
+// IsRotationUnsupported reports that the connector cannot rotate credentials
+// in place. The SDK reports Unimplemented as unknown.
+func IsRotationUnsupported(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Message == "connector does not support credential rotation"
 }
 
 // IsUnavailable reports a transient failure that is safe to retry with the

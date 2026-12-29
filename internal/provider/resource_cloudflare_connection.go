@@ -29,7 +29,7 @@ var (
 	_ resource.ResourceWithModifyPlan  = &cloudflareConnectionResource{}
 )
 
-// tokenDigestKey holds an HMAC of the last api_token sent, keyed by the
+// tokenDigestKey holds an HMAC of the last write-only secret sent, keyed by the
 // connection UUID, in private state. Write-only values never reach state, so
 // this is how a changed token is detected.
 const tokenDigestKey = "api_token_digest"
@@ -159,20 +159,7 @@ func (r *cloudflareConnectionResource) Read(ctx context.Context, req resource.Re
 // last sent, so Update can rotate it.
 func (r *cloudflareConnectionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	replaceIfDisconnected(ctx, req, resp)
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
-		return
-	}
-	var token, id types.String
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("api_token"), &token)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("id"), &id)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	stored, d := req.Private.GetKey(ctx, tokenDigestKey)
-	resp.Diagnostics.Append(d...)
-	if token.IsUnknown() || !tokenDigestMatches(stored, id.ValueString(), token.ValueString()) {
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("version"), types.Int64Unknown())...)
-	}
+	planSecretChange(ctx, req, resp, "api_token")
 }
 
 func (r *cloudflareConnectionResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -290,4 +277,23 @@ func tokenDigestMatches(stored []byte, id, token string) bool {
 		return false
 	}
 	return hmac.Equal([]byte(digest), []byte(tokenDigest(id, token)))
+}
+
+// planSecretChange plans an update when the configured write-only secret
+// differs from the one last sent, so Update can send it.
+func planSecretChange(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, attribute string) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+		return
+	}
+	var secret, id types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(attribute), &secret)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("id"), &id)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	stored, d := req.Private.GetKey(ctx, tokenDigestKey)
+	resp.Diagnostics.Append(d...)
+	if secret.IsUnknown() || !tokenDigestMatches(stored, id.ValueString(), secret.ValueString()) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("version"), types.Int64Unknown())...)
+	}
 }
